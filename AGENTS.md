@@ -813,3 +813,16 @@ records, 192 module-specific clean action outputs and unknown skips for weak or
 conflicting product claims. acceptance-local includes all adapter selection gates.
 This is local integration evidence, not throughput or live consumer persistence
 acceptance. Phase 3 stays paused.
+
+HTTP service operator budgets (issue #11): `scribe serve` enforces operator-owned
+startup ceilings (`--max-requests`, `--max-invocations`, `--request-timeout`,
+`--shutdown-timeout`, `--max-cpu`, `--max-memory`) with finite defaults.
+Requests may tighten limits; unaffordable requests fail before preparation.
+Aggregate invocation capacity is shared across simultaneous handlers; preparation
+and execution share the per-request deadline. Shutdown stops new admissions,
+cancels outstanding work and waits a bounded drain window. Publish stable
+`X-Scribe-Service-Reason` headers/trailers while retaining JSONL terminal records
+for already-started streams. Correlated stderr counter logs must never include
+script source, submitted arguments/facts or destination identifiers. Keep
+standalone CLI and Go SDK limits per-run; Lua memory accounting is not process
+RSS. Phase 3 stays paused.

@@ -84,6 +84,61 @@ fail the invocation; a partial result stream is inconclusive. As with other loca
 file input, callers must use trusted filesystems; kernel file reads are not
 context-interruptible. HTTP status/result/verdict semantics are unchanged.
 
+## HTTP service execution and shutdown budget
+
+Standalone CLI invocations and direct Go SDK `Engine` runs keep their scheduling
+and VM limits scoped **per run**; callers coordinate limits across concurrent
+runs when embedding Scribe directly.
+
+In contrast, `scribe serve` enforces an operator-owned service policy across all
+concurrent `POST /run` requests:
+
+- `--max-requests` (default `4`, range `1..256`): simultaneous accepted batches.
+- `--max-invocations` (default `8`, range `1..256`): shared aggregate ceiling on
+  concurrent script invocations across all active requests.
+- `--request-timeout` (default `1m`): wall-clock deadline parenting preparation,
+  planning, and execution for each `POST /run` request.
+- `--shutdown-timeout` (default `5s`): bounded grace window on shutdown for
+  cooperative workers and response writer cleanup before force-closing listeners.
+- `--max-cpu` (default `10000000`) and `--max-memory` (default `32 MiB`):
+  operator ceilings on per-invocation Lua CPU and memory accounting budgets.
+
+Requests may tighten these limits (for example, lower `--concurrency`,
+`--timeout`, `--cpu`, or `--memory`). Omitted request limits normalize down to
+the operator ceiling; explicit requests exceeding service policy are rejected
+before initial preparation (HTTP 400 with `X-Scribe-Service-Reason:
+service_policy_exceeded`). The HTTP server's write timeout is sized above
+`request-timeout` (`request-timeout + shutdown-timeout`) so the request context
+deadline fires first and allows terminal JSONL records to flush cleanly.
+
+Stable service reasons are published via `X-Scribe-Service-Reason` (response
+header before JSONL streaming starts, HTTP trailer if streaming has already
+begun): `service_busy` (503), `service_policy_exceeded` (400),
+`request_deadline_exceeded` (504 pre-stream or terminal error/cancelled JSONL
+records), `service_shutting_down` (503 pre-stream or terminal cancelled JSONL
+records), and `client_cancelled` (408 pre-stream or terminal cancelled JSONL
+records). Already-started responses retain the JSONL schema v1 terminal outcome
+contract (`status: "cancelled"` or `"error"`, `verdict: "unknown"`).
+
+Service lifecycle events log correlated JSON counters (`admissions`,
+`rejections`, `policy_rejections`, `busy_rejections`, `shutdown_rejections`,
+`deadlines`, `client_cancels`, `shutdown_cancels`, `shutdowns`,
+`active_requests`, `active_invocations`) to stderr without script source,
+submitted request arguments/facts, or target identifiers.
+
+### Conservative deployment sizing and memory accounting
+
+`--max-memory` bounds **Lua VM allocation accounting per invocation**, not OS
+process RSS. Total process memory also includes the Go runtime, compiled
+bytecode/template caches (default up to 16 MiB per runtime instance), request
+buffers (128 KiB per active batch), pending scheduler windows, HTTP/TCP
+capability buffers, and Go heap overhead/GC headroom. Under default ceilings
+(`--max-requests 4 --max-invocations 8 --max-memory 33554432`), peak Lua VM
+accounting across simultaneous requests is capped at 256 MiB (`8 × 32 MiB`), so
+operators sharing a host with an inventory pipeline should budget conservative
+process memory headroom (for example, at least 2–3× the aggregate Lua ceiling,
+or tighten `--max-invocations` and `--max-memory` to fit the host budget).
+
 ## Connection reuse
 
 `httpcap.Client` now reuses HTTP connections, partitioning transports by scheme,

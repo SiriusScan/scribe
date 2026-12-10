@@ -7,26 +7,47 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/SiriusScan/scribe"
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"time"
+
+	"github.com/SiriusScan/scribe"
 )
 
 // runHandler deliberately delegates validation, execution and result encoding to run.
 func runHandler() http.Handler {
-	slots := make(chan struct{}, 4)
+	svc, err := newHTTPService(defaultServicePolicy(), nil, nil)
+	if err != nil {
+		panic(err)
+	}
+	return svc.handler()
+}
+
+func (s *httpService) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /run", func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			http.Error(w, "server busy", http.StatusServiceUnavailable)
+		reason, admitted := s.admit()
+		if !admitted {
+			s.logEvent("admission_rejected", reason)
+			detail := "server busy"
+			if reason == serviceReasonShuttingDown {
+				detail = "server shutting down"
+			}
+			writeServiceError(w, http.StatusServiceUnavailable, reason, detail)
 			return
 		}
+		defer s.release()
+
+		reqCtx, cancelReq := s.requestContext(r.Context())
+		defer cancelReq()
+
+		rc := http.NewResponseController(w)
+		stopReadCancel := context.AfterFunc(reqCtx, func() {
+			_ = rc.SetReadDeadline(time.Now())
+		})
+		defer stopReadCancel()
+
 		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 		var request struct {
 			Facts   []scribe.Target `json:"facts"`
@@ -36,11 +57,21 @@ func runHandler() http.Handler {
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&request); err != nil {
+			if s.handleContextEnd(w, r, reqCtx, false) {
+				return
+			}
 			http.Error(w, "invalid request: "+err.Error(), http.StatusBadRequest)
 			return
 		}
 		if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+			if s.handleContextEnd(w, r, reqCtx, false) {
+				return
+			}
 			http.Error(w, "expected one JSON object", http.StatusBadRequest)
+			return
+		}
+		stopReadCancel()
+		if s.handleContextEnd(w, r, reqCtx, false) {
 			return
 		}
 		for _, arg := range request.Args {
@@ -49,25 +80,36 @@ func runHandler() http.Handler {
 				return
 			}
 		}
-		if request.Facts != nil {
-			file, err := os.CreateTemp("", "scribe-facts-*.json")
-			if err != nil {
-				http.Error(w, err.Error(), 500)
-				return
-			}
-			defer os.Remove(file.Name())
-			err = json.NewEncoder(file).Encode(request.Facts)
-			closeErr := file.Close()
-			if err != nil || closeErr != nil {
-				http.Error(w, "facts write failed", 500)
-				return
-			}
-			request.Args = append(request.Args, "--facts", file.Name())
-		}
+
 		// Buffer only enough to identify pre-execution failures; results stream as JSONL.
 		out := &resultWriter{w: w}
 		var diagnostics bytes.Buffer
-		code := runScripts(r.Context(), request.Args, request.Scripts, out, &diagnostics)
+		var policyErr *policyViolationError
+		code := runWithOptions(reqCtx, request.Args, runOptions{
+			inline:         request.Scripts,
+			facts:          request.Facts,
+			hasFacts:       request.Facts != nil,
+			policy:         &s.policy,
+			runtimeFactory: s.runtimeFactory,
+			wrapRuntime:    s.wrapRuntime,
+			onPolicyError:  func(err *policyViolationError) { policyErr = err },
+			onAdmitted:     func() { s.counters.Admissions.Add(1) },
+		}, out, &diagnostics)
+
+		if policyErr != nil {
+			s.counters.Rejections.Add(1)
+			s.counters.PolicyRejections.Add(1)
+			s.logEvent("admission_rejected", serviceReasonPolicyExceeded)
+			if !out.started {
+				writeServiceError(w, http.StatusBadRequest, serviceReasonPolicyExceeded, policyErr.Error())
+			}
+			return
+		}
+
+		if s.handleContextEnd(w, r, reqCtx, out.started) {
+			return
+		}
+
 		if !out.started {
 			if code != 0 {
 				http.Error(w, diagnostics.String(), http.StatusBadRequest)
@@ -79,6 +121,40 @@ func runHandler() http.Handler {
 	return mux
 }
 
+func (s *httpService) handleContextEnd(w http.ResponseWriter, r *http.Request, reqCtx context.Context, started bool) bool {
+	cause := context.Cause(reqCtx)
+	switch {
+	case errors.Is(cause, errServiceShuttingDown):
+		s.counters.ShutdownCancels.Add(1)
+		s.logEvent("request_cancelled", serviceReasonShuttingDown)
+		if started {
+			w.Header().Set(serviceReasonHeader, serviceReasonShuttingDown)
+		} else {
+			writeServiceError(w, http.StatusServiceUnavailable, serviceReasonShuttingDown, "server shutting down")
+		}
+		return true
+	case errors.Is(cause, errRequestDeadlineExceeded):
+		s.counters.Deadlines.Add(1)
+		s.logEvent("request_deadline_exceeded", serviceReasonDeadlineExceeded)
+		if started {
+			w.Header().Set(serviceReasonHeader, serviceReasonDeadlineExceeded)
+		} else {
+			writeServiceError(w, http.StatusGatewayTimeout, serviceReasonDeadlineExceeded, "request deadline exceeded")
+		}
+		return true
+	case r.Context().Err() != nil:
+		s.counters.ClientCancels.Add(1)
+		s.logEvent("request_cancelled", serviceReasonClientCancelled)
+		if started {
+			w.Header().Set(serviceReasonHeader, serviceReasonClientCancelled)
+		} else {
+			writeServiceError(w, http.StatusRequestTimeout, serviceReasonClientCancelled, "client cancelled request")
+		}
+		return true
+	}
+	return false
+}
+
 type resultWriter struct {
 	w       http.ResponseWriter
 	started bool
@@ -87,6 +163,7 @@ type resultWriter struct {
 func (w *resultWriter) Write(p []byte) (int, error) {
 	if !w.started {
 		w.w.Header().Set("Content-Type", "application/x-ndjson")
+		w.w.Header().Add("Trailer", serviceReasonHeader)
 		w.w.WriteHeader(http.StatusOK)
 		w.started = true
 	}
@@ -98,9 +175,16 @@ func (w *resultWriter) Write(p []byte) (int, error) {
 }
 
 func serve(ctx context.Context, args []string, stderr io.Writer) int {
+	defaults := defaultServicePolicy()
 	flags := flag.NewFlagSet("scribe serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
+	maxRequests := flags.Int("max-requests", defaults.MaxRequests, "maximum simultaneous accepted POST /run batches, 1-256")
+	maxInvocations := flags.Int("max-invocations", defaults.MaxInvocations, "maximum aggregate concurrent script invocations across all requests, 1-256")
+	requestTimeout := flags.Duration("request-timeout", defaults.RequestTimeout, "wall-clock deadline covering preparation and execution of each POST /run request")
+	shutdownTimeout := flags.Duration("shutdown-timeout", defaults.ShutdownTimeout, "bounded wait on shutdown for cooperative workers and response writer cleanup")
+	maxCPU := flags.Uint64("max-cpu", defaults.MaxCPU, "maximum per-script Lua CPU accounting budget permitted in POST /run")
+	maxMemory := flags.Uint64("max-memory", defaults.MaxMemory, "maximum per-script Lua memory accounting budget in bytes permitted in POST /run")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -111,24 +195,63 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "scribe serve: unexpected positional arguments")
 		return 1
 	}
+	policy := servicePolicy{
+		MaxRequests:     *maxRequests,
+		MaxInvocations:  *maxInvocations,
+		RequestTimeout:  *requestTimeout,
+		ShutdownTimeout: *shutdownTimeout,
+		MaxCPU:          *maxCPU,
+		MaxMemory:       *maxMemory,
+	}
+	if err := policy.validate(); err != nil {
+		fmt.Fprintf(stderr, "scribe serve: %v\n", err)
+		return 1
+	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	server := &http.Server{Handler: runHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	return serveListener(ctx, listener, policy, stderr, nil)
+}
+
+func serveListener(ctx context.Context, listener net.Listener, policy servicePolicy, stderr io.Writer, factory runtimeFactory) int {
+	svc, err := newHTTPService(policy, stderr, factory)
+	if err != nil {
+		fmt.Fprintf(stderr, "scribe serve: %v\n", err)
+		_ = listener.Close()
+		return 1
+	}
+	writeTimeout := policy.RequestTimeout + policy.ShutdownTimeout
+	if writeTimeout < policy.RequestTimeout {
+		writeTimeout = policy.RequestTimeout
+	}
+	server := &http.Server{
+		Handler:           svc.handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       writeTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		BaseContext:       func(net.Listener) context.Context { return svc.runCtx },
+	}
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		select {
 		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			svc.beginShutdown()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), policy.ShutdownTimeout)
 			defer cancel()
-			if server.Shutdown(shutdownCtx) != nil {
+			if err := server.Shutdown(shutdownCtx); err != nil {
 				_ = server.Close()
+				svc.logEvent("service_shutdown_timeout", serviceReasonShuttingDown)
+			} else {
+				svc.logEvent("service_shutdown_complete", serviceReasonShuttingDown)
 			}
 		case <-done:
+			svc.cancelRuns(errServiceShuttingDown)
 		}
 	}()
 	err = server.Serve(listener)
