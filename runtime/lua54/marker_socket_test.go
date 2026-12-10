@@ -181,15 +181,15 @@ func TestMarkerCorpusSockets(t *testing.T) {
 									t.Fatalf("identity gate: %+v", r)
 								}
 							} else if protocol == "tls" {
-								if r.Status != scribe.Failed || r.Verdict != scribe.Unknown {
-									t.Fatalf("untrusted TLS: %+v", r)
+								if r.Status != scribe.Completed {
+									t.Fatalf("self-signed TLS should complete without cert verification error: %+v", r)
 								}
 							} else if r.Status != scribe.Completed || r.Verdict != want {
 								t.Fatalf("result: %+v", r)
 							}
 							return nil
 						})
-						if (err != nil && protocol != "tls") || count != 1 {
+						if err != nil || count != 1 {
 							t.Fatalf("records=%d err=%v", count, err)
 						}
 					})

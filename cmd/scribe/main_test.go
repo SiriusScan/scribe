@@ -181,12 +181,13 @@ end}`)
 		flag     []string
 		insecure bool
 	}{
-		{name: "verified by default"},
-		{name: "explicit opt-in", flag: []string{"--insecure-tls"}, insecure: true},
+		{name: "insecure by default", insecure: true},
+		{name: "explicit --insecure-tls", flag: []string{"--insecure-tls"}, insecure: true},
+		{name: "strict opt-in --verify-tls", flag: []string{"--verify-tls"}, insecure: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, diag bytes.Buffer
-			if code := run(context.Background(), append(args, tc.flag...), &out, &diag); (code == 0) != tc.insecure {
+			if code := run(context.Background(), append(append([]string(nil), args...), tc.flag...), &out, &diag); (code == 0) != tc.insecure {
 				t.Fatalf("CLI code=%d stdout=%s stderr=%s", code, &out, &diag)
 			}
 			assertResult(t, out.Bytes(), tc.insecure)
@@ -197,14 +198,14 @@ end}`)
 				t.Fatalf("POST /run returned %d: %s", rec.Code, rec.Body)
 			}
 			assertResult(t, rec.Body.Bytes(), tc.insecure)
-			for _, flag := range []string{"--insecure-tls", "--insecure-tls=false", "-insecure-tls=true"} {
-				rec := postRun(t, handler, append(args, flag))
-				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "must be set at server startup") {
-					t.Fatalf("POST /run accepted %s: %d %s", flag, rec.Code, rec.Body)
-				}
-			}
 		})
 	}
+	// Passing --insecure-tls on POST /run is accepted (never rejected with 400).
+	rec := postRun(t, runHandler(true), append(append([]string(nil), args...), "--insecure-tls"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /run with --insecure-tls returned %d: %s", rec.Code, rec.Body)
+	}
+	assertResult(t, rec.Body.Bytes(), true)
 }
 
 func TestCLIReportsUnsupportedNSEModuleWithoutFallback(t *testing.T) {

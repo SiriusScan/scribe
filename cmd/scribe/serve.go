@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/SiriusScan/scribe"
@@ -46,11 +45,6 @@ func runHandler(insecureTLS bool) http.Handler {
 			return
 		}
 		for _, arg := range request.Args {
-			name, _, _ := strings.Cut(arg, "=")
-			if name == "--"+insecureTLSFlag || name == "-"+insecureTLSFlag {
-				http.Error(w, "--"+insecureTLSFlag+" must be set at server startup", http.StatusBadRequest)
-				return
-			}
 			if arg == "serve" || arg == "--version" || arg == "-version" || arg == "--help" || arg == "-help" || arg == "-h" {
 				http.Error(w, "expected execution arguments", http.StatusBadRequest)
 				return
@@ -71,8 +65,8 @@ func runHandler(insecureTLS bool) http.Handler {
 			}
 			request.Args = append(request.Args, "--facts", file.Name())
 		}
-		if insecureTLS {
-			request.Args = append([]string{"--" + insecureTLSFlag}, request.Args...)
+		if !insecureTLS {
+			request.Args = append([]string{"--" + verifyTLSFlag}, request.Args...)
 		}
 		// Buffer only enough to identify pre-execution failures; results stream as JSONL.
 		out := &resultWriter{w: w}
@@ -111,7 +105,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	flags := flag.NewFlagSet("scribe serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
-	insecureTLS := flags.Bool(insecureTLSFlag, false, insecureTLSHelp)
+	insecureTLS := flags.Bool(insecureTLSFlag, true, insecureTLSHelp)
+	verifyTLS := flags.Bool(verifyTLSFlag, false, verifyTLSHelp)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -127,7 +122,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	server := &http.Server{Handler: runHandler(*insecureTLS), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	server := &http.Server{Handler: runHandler(*insecureTLS && !*verifyTLS), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {

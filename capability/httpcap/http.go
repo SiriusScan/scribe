@@ -19,21 +19,36 @@ import (
 )
 
 const (
-	defaultTimeout      = 10 * time.Second
-	defaultMaxBodyBytes = int64(1 << 20)
+	defaultTimeout = 10 * time.Second
+	// Stay below Scribe's 1 MiB Lua value conversion limit so body + headers + TLS facts convert cleanly.
+	defaultMaxBodyBytes = int64(768 << 10)
 )
 
 // Options configures bounded HTTP requests. Zero fields use defaults.
 type Options struct {
 	// Timeout bounds the complete HTTP request; zero uses ten seconds, negative is invalid.
 	Timeout time.Duration
-	// MaxBodyBytes bounds response bytes; zero uses 1 MiB. Negative and MaxInt64 are invalid.
+	// MaxBodyBytes bounds response bytes; zero uses 768 KiB. Negative and MaxInt64 are invalid.
 	MaxBodyBytes int64
 	// DisableReuse forces a fresh connection for each request.
 	DisableReuse bool
-	// TLSConfig configures HTTPS. Nil verifies server certificates using system roots.
-	// New clones a non-nil config and uses the target host for verification and SNI.
+	// TLSConfig configures HTTPS. Nil skips certificate verification and enables
+	// legacy TLS 1.0+ and cipher suites so invalid certificates never block scanning.
+	// Pass an explicit TLSConfig (for example with RootCAs or VerifyTLS behavior) to verify.
 	TLSConfig *tls.Config
+}
+
+func allCipherSuites() []uint16 {
+	modern := tls.CipherSuites()
+	legacy := tls.InsecureCipherSuites()
+	ids := make([]uint16, 0, len(modern)+len(legacy))
+	for _, cs := range modern {
+		ids = append(ids, cs.ID)
+	}
+	for _, cs := range legacy {
+		ids = append(ids, cs.ID)
+	}
+	return ids
 }
 
 // Client grants GET, HEAD and POST requests only to the endpoint supplied by the caller.
@@ -66,10 +81,17 @@ func New(options Options) (*Client, error) {
 	if options.MaxBodyBytes == 0 {
 		options.MaxBodyBytes = defaultMaxBodyBytes
 	}
-	tlsConfig := options.TLSConfig.Clone()
-	if tlsConfig != nil {
+	var tlsConfig *tls.Config
+	if options.TLSConfig != nil {
+		tlsConfig = options.TLSConfig.Clone()
 		// Let the transport derive ServerName from each request's logical host.
 		tlsConfig.ServerName = ""
+	} else {
+		tlsConfig = &tls.Config{
+			InsecureSkipVerify: true, //nolint:gosec // scanner observes endpoints rather than trusting certs
+			MinVersion:         tls.VersionTLS10,
+			CipherSuites:       allCipherSuites(),
+		}
 	}
 	dialer := &net.Dialer{Timeout: options.Timeout, KeepAlive: -1}
 	transport := &http.Transport{
@@ -194,6 +216,7 @@ func (c *Client) requestBody(ctx context.Context, target scribe.Target, args []a
 		return nil, fmt.Errorf("http.get path must be a string")
 	}
 	headers := make(http.Header)
+	var hostOverride string
 	if len(args) == 2 {
 		values, ok := args[1].(map[string]any)
 		if !ok || len(values) > 64 {
@@ -217,8 +240,11 @@ func (c *Client) requestBody(ctx context.Context, target scribe.Target, args []a
 			}
 			key := http.CanonicalHeaderKey(name)
 			switch key {
-			case "Host", "Content-Length", "Transfer-Encoding", "Connection", "Trailer", "Upgrade", "Proxy-Authorization", "Proxy-Connection":
-				return nil, fmt.Errorf("HTTP header %s is reserved", key)
+			case "Host":
+				hostOverride = value
+				continue
+			case "Content-Length", "Transfer-Encoding", "Connection", "Trailer", "Upgrade", "Proxy-Authorization", "Proxy-Connection":
+				continue
 			}
 			if _, exists := headers[key]; exists {
 				return nil, fmt.Errorf("duplicate HTTP header %s", key)
@@ -250,6 +276,9 @@ func (c *Client) requestBody(ctx context.Context, target scribe.Target, args []a
 		return nil, fmt.Errorf("create HTTP request: %w", err)
 	}
 	req.Header = headers
+	if hostOverride != "" {
+		req.Host = hostOverride
+	}
 	client, release, err := c.acquire(u.Scheme + "://" + u.Host + "/" + connectionHost)
 	if err != nil {
 		return nil, err
@@ -264,8 +293,10 @@ func (c *Client) requestBody(ctx context.Context, target scribe.Target, args []a
 	if err != nil {
 		return nil, fmt.Errorf("read HTTP response: %w", err)
 	}
+	truncated := false
 	if int64(len(body)) > c.maxBodyBytes {
-		return nil, fmt.Errorf("HTTP response body exceeds %d bytes", c.maxBodyBytes)
+		body = body[:c.maxBodyBytes]
+		truncated = true
 	}
 	responseHeaders := make(map[string]any, len(resp.Header))
 	for name, values := range resp.Header {
@@ -275,11 +306,28 @@ func (c *Client) requestBody(ctx context.Context, target scribe.Target, args []a
 		}
 		responseHeaders[strings.ToLower(name)] = copyValues
 	}
-	return map[string]any{
+	result := map[string]any{
 		"status":  int64(resp.StatusCode),
 		"headers": responseHeaders,
 		"body":    string(body),
-	}, nil
+	}
+	if truncated {
+		result["truncated"] = true
+	}
+	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
+		cert := resp.TLS.PeerCertificates[0]
+		verified := c.transport.TLSClientConfig != nil && !c.transport.TLSClientConfig.InsecureSkipVerify
+		result["tls"] = map[string]any{
+			"version":      int64(resp.TLS.Version),
+			"cipher_suite": tls.CipherSuiteName(resp.TLS.CipherSuite),
+			"subject":      cert.Subject.String(),
+			"issuer":       cert.Issuer.String(),
+			"not_before":   cert.NotBefore.UTC().Format(time.RFC3339),
+			"not_after":    cert.NotAfter.UTC().Format(time.RFC3339),
+			"verified":     verified,
+		}
+	}
+	return result, nil
 }
 
 func originPath(path string) (*url.URL, error) {

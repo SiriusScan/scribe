@@ -2,6 +2,7 @@ package tcpcap
 
 import (
 	"context"
+	"crypto/tls"
 	"github.com/SiriusScan/scribe"
 	"net"
 	"net/http/httptest"
@@ -48,12 +49,20 @@ func TestExchange(t *testing.T) {
 	}
 }
 
-func TestTLSVerificationFailure(t *testing.T) {
+func TestTLSSelfSignedAcceptedByDefaultAndStrictOptIn(t *testing.T) {
 	server := httptest.NewTLSServer(nil)
 	defer server.Close()
 	addr := server.Listener.Addr().(*net.TCPAddr)
-	_, err := Function(context.Background(), scribe.Target{Host: "localhost", IP: "127.0.0.1", Port: uint16(addr.Port), Protocol: "tcp", TLS: true}, nil)
-	if err == nil {
-		t.Fatal("untrusted TLS certificate accepted")
+	target := scribe.Target{Host: "localhost", IP: "127.0.0.1", Port: uint16(addr.Port), Protocol: "tcp", TLS: true}
+	res, err := Function(context.Background(), target, []any{"", int64(0)})
+	if err != nil {
+		t.Fatalf("self-signed TLS should succeed by default: %v", err)
+	}
+	tlsInfo, ok := res.(map[string]any)["tls"].(map[string]any)
+	if !ok || tlsInfo["verified"] != false {
+		t.Fatalf("unexpected tls facts: %#v", res)
+	}
+	if _, err := FunctionWithTLS(&tls.Config{MinVersion: tls.VersionTLS12})(context.Background(), target, nil); err == nil {
+		t.Fatal("explicit strict TLS verification accepted untrusted cert")
 	}
 }

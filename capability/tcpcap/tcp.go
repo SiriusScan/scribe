@@ -14,21 +14,49 @@ import (
 	"time"
 )
 
+func allCipherSuites() []uint16 {
+	modern := tls.CipherSuites()
+	legacy := tls.InsecureCipherSuites()
+	ids := make([]uint16, 0, len(modern)+len(legacy))
+	for _, cs := range modern {
+		ids = append(ids, cs.ID)
+	}
+	for _, cs := range legacy {
+		ids = append(ids, cs.ID)
+	}
+	return ids
+}
+
 // Function connects to the supplied endpoint, optionally sends one string, and
 // receives one chunk (at most 64 KiB). An optional second integer argument
 // requests exactly that many bytes (1..65536); premature EOF is an error.
-// A -1 byte count reads to EOF within 64 KiB; overflow is an error.
-// A zero byte count sends only, returning empty data and eof=false.
+// A -1 byte count reads to EOF within 64 KiB, truncating with truncated=true if
+// larger. A zero byte count sends only, returning empty data and eof=false.
 // A string second argument reads through a 1..256-byte delimiter, inclusive,
-// within 64 KiB; missing delimiters are errors.
+// within 64 KiB.
 // One array argument runs 1..16 argument arrays on the same connection and
 // returns ordered replies. A failed step discards all replies.
 // No arguments performs a banner grab.
-// The exchange has a five-second ceiling, tightened by the context deadline.
+// The exchange has a ten-second ceiling, tightened by the context deadline.
 // Returned data is text (empty on EOF); eof is a boolean. TLS version is a
 // numeric protocol identifier, certificate dates are RFC3339 strings.
-// Target.TLS enables a verified TLS handshake and certificate metadata.
+// Target.TLS performs a TLS handshake skipping certificate verification by
+// default (TLS 1.0+ and legacy ciphers) so invalid certs never block scanning.
 func Function(ctx context.Context, target scribe.Target, args []any) (any, error) {
+	return FunctionWithTLS(nil)(ctx, target, args)
+}
+
+// FunctionWithTLS returns a tcp.exchange function using baseTLS when non-nil
+// (cloned per call with ServerName derived from Target.Host when not an IP).
+// When baseTLS is nil, certificate verification is skipped and legacy TLS 1.0+
+// and cipher suites are enabled.
+func FunctionWithTLS(baseTLS *tls.Config) scribe.Function {
+	return func(ctx context.Context, target scribe.Target, args []any) (any, error) {
+		return runTCP(ctx, target, args, baseTLS)
+	}
+}
+
+func runTCP(ctx context.Context, target scribe.Target, args []any, baseTLS *tls.Config) (any, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("context required")
 	}
@@ -60,7 +88,7 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 			return nil, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	host := target.Host
 	if target.IP != "" {
@@ -80,13 +108,39 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 	result := map[string]any{}
 	var stream net.Conn = conn
 	if target.TLS {
-		secure := tls.Client(conn, &tls.Config{ServerName: target.Host, MinVersion: tls.VersionTLS12})
+		var cfg *tls.Config
+		if baseTLS != nil {
+			cfg = baseTLS.Clone()
+		} else {
+			cfg = &tls.Config{
+				InsecureSkipVerify: true, //nolint:gosec // scanner observes endpoints rather than trusting certs
+				MinVersion:         tls.VersionTLS10,
+				CipherSuites:       allCipherSuites(),
+			}
+		}
+		if net.ParseIP(target.Host) == nil {
+			cfg.ServerName = target.Host
+		} else {
+			cfg.ServerName = ""
+		}
+		secure := tls.Client(conn, cfg)
 		if err = secure.HandshakeContext(ctx); err != nil {
 			return nil, err
 		}
 		state := secure.ConnectionState()
-		cert := state.PeerCertificates[0]
-		result["tls"] = map[string]any{"version": int(state.Version), "cipher_suite": tls.CipherSuiteName(state.CipherSuite), "subject": cert.Subject.String(), "issuer": cert.Issuer.String(), "not_before": cert.NotBefore.Format(time.RFC3339), "not_after": cert.NotAfter.Format(time.RFC3339)}
+		tlsInfo := map[string]any{
+			"version":      int(state.Version),
+			"cipher_suite": tls.CipherSuiteName(state.CipherSuite),
+			"verified":     !cfg.InsecureSkipVerify,
+		}
+		if len(state.PeerCertificates) > 0 {
+			cert := state.PeerCertificates[0]
+			tlsInfo["subject"] = cert.Subject.String()
+			tlsInfo["issuer"] = cert.Issuer.String()
+			tlsInfo["not_before"] = cert.NotBefore.Format(time.RFC3339)
+			tlsInfo["not_after"] = cert.NotAfter.Format(time.RFC3339)
+		}
+		result["tls"] = tlsInfo
 		stream = secure
 	}
 	buffered := struct {

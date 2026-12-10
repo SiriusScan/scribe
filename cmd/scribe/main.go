@@ -30,7 +30,9 @@ var version = "dev"
 var commit = "unknown"
 
 const insecureTLSFlag = "insecure-tls"
-const insecureTLSHelp = "disable HTTP server certificate verification when scanning hosts with self-signed or private-CA certificates"
+const insecureTLSHelp = "skip TLS server certificate verification (enabled by default for vulnerability scanning)"
+const verifyTLSFlag = "verify-tls"
+const verifyTLSHelp = "require valid system-trusted TLS certificates instead of skipping verification"
 
 func buildVersion() string {
 	v, c := version, commit
@@ -110,7 +112,8 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	service := flags.String("service", "", "caller-supplied service name")
 	state := flags.String("state", "", "caller-supplied port state, for example open; empty means unknown")
 	useTLS := flags.Bool("tls", false, "known endpoint uses TLS")
-	insecureTLS := flags.Bool(insecureTLSFlag, false, insecureTLSHelp)
+	insecureTLS := flags.Bool(insecureTLSFlag, true, insecureTLSHelp)
+	verifyTLS := flags.Bool(verifyTLSFlag, false, verifyTLSHelp)
 	argsJSON := flags.String("args", "{}", "script arguments as a JSON object (at most 64 KiB)")
 	plan := flags.Bool("plan", false, "report selection without executing scripts or probes")
 	moduleInterval := flags.Duration("module-interval", 0, "minimum interval between starts of the same dialect/script per run")
@@ -359,8 +362,10 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 		return fail(err)
 	}
 	httpOptions := httpcap.Options{Timeout: *timeout}
-	if *insecureTLS {
-		httpOptions.TLSConfig = &tls.Config{InsecureSkipVerify: true}
+	var tcpTLSConfig *tls.Config
+	if *verifyTLS || !*insecureTLS {
+		httpOptions.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		tcpTLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
 	httpClient, err := httpcap.New(httpOptions)
 	if err != nil {
@@ -369,7 +374,7 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	defer httpClient.Close()
 	options := lua54.Options{
 		Limits:    lua54.Limits{CPU: *cpu, Memory: *memory, Timeout: *timeout},
-		Functions: map[string]scribe.Function{"http.get": httpClient.Function, "http.head": httpClient.HeadFunction, "http.post": httpClient.PostFunction, "http.put": httpClient.PutFunction, "http.patch": httpClient.PatchFunction, "tcp.exchange": tcpcap.Function, "udp.exchange": udpcap.Function},
+		Functions: map[string]scribe.Function{"http.get": httpClient.Function, "http.head": httpClient.HeadFunction, "http.post": httpClient.PostFunction, "http.put": httpClient.PutFunction, "http.patch": httpClient.PatchFunction, "tcp.exchange": tcpcap.FunctionWithTLS(tcpTLSConfig), "udp.exchange": udpcap.Function},
 	}
 	var runtime scribe.Runtime
 	if *dialect == string(scribe.Sirius) {
