@@ -1,6 +1,7 @@
 package pingpp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,20 +14,27 @@ import (
 )
 
 func TestReader(t *testing.T) {
-	f, err := os.Open("testdata/scan.jsonl")
+	data, err := os.ReadFile("testdata/scan.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	r := NewReader(f)
-	target, ok, err := r.Next(context.Background())
-	if err != nil || !ok || target.Service != "http" || target.Product != "nginx" || target.Version != "1.24" || !target.TLS || target.Port != 443 {
-		t.Fatalf("%+v %v %v", target, ok, err)
-	}
-	if _, ok, err := r.Next(context.Background()); ok || err != nil {
-		t.Fatalf("end: %v %v", ok, err)
+	for _, truncated := range []bool{false, true} {
+		input := data
+		if truncated {
+			line := bytes.TrimSpace(data)
+			input = bytes.Join([][]byte{line, line[:len(line)-1]}, []byte("\n"))
+		}
+		r := NewReader(bytes.NewReader(input))
+		target, ok, err := r.Next(context.Background())
+		if err != nil || !ok || target.Service != "http" || target.Product != "nginx" || target.Version != "1.24" || !target.TLS || target.Port != 443 {
+			t.Fatalf("truncated=%v: %+v %v %v", truncated, target, ok, err)
+		}
+		if _, ok, err := r.Next(context.Background()); ok || (err != nil) != truncated {
+			t.Fatalf("truncated=%v: end: %v %v", truncated, ok, err)
+		}
 	}
 }
+
 func TestConservativeFacts(t *testing.T) {
 	data, err := os.ReadFile("testdata/scan.jsonl")
 	if err != nil {

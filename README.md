@@ -220,7 +220,7 @@ preserves fresh invocation state, and HTTP reuse is partitioned by logical
 hostname, fixed IP, port and TLS. See [engine throughput](docs/engine-throughput.md)
 for SDK options, cancellation/streaming behavior and measured before/after results.
 
-Consume ping++ PR #1 `pingpp.scan/v1` JSONL with
+Consume `pingpp.scan/v1` JSONL with
 `scribe --dialect sirius --script check.lua --pingpp-jsonl scan.jsonl`.
 The importable `adapter/pingpp.NewReader(r).Next` feeds `RunTargetStream` and
 existing selection. Only attempted confirmed-open endpoints are scheduled;
@@ -674,7 +674,30 @@ planner work. Boundary fixtures preserve product identification and missing-prod
 false-clean guards. No public API change or throughput claim. Live consumer
 persistence remains separate; Phase 3 stays paused.
 
-Pipe a live ping++ emitter directly into Scribe without an intermediate file:
+### ping++ producer compatibility
+
+The default Go CI matrix runs the decoder tests without a ping++ checkout.
+Run the same fixture check locally with
+`go test ./adapter/pingpp -run '^TestReader$'`. The checked-in
+[scan.jsonl](adapter/pingpp/testdata/scan.jsonl) is hand-authored protocol
+input using a documentation address. The test also appends a truncated
+copy to check that previously emitted targets do not imply clean EOF.
+
+| Source snapshot | Producer availability | Validation |
+| --- | --- | --- |
+| [Sirius engine pin audited for issue #8](https://github.com/SiriusScan/pingpp/tree/9508a16c40a49746feb7cab4b8c1c358246169b0) | No `cmd/pingpp-scan` | Source inspection |
+| [Default branch snapshot](https://github.com/SiriusScan/pingpp/tree/a6e4289ccaf46421257f418d3f4a8b30c76d863b) | No `cmd/pingpp-scan` | Source inspection |
+| [PR #1 head](https://github.com/SiriusScan/pingpp/tree/ff4085905039cbbc759a0a75fab897b49316ef1a) | `cmd/pingpp` only | Source inspection |
+| [Prototype emitter](https://github.com/SiriusScan/pingpp/tree/24ac3f261cfeee2576b95b82e81231671a730885/cmd/pingpp-scan) | `cmd/pingpp-scan` in a separate prototype revision | Opt-in loopback check |
+
+The supported Scribe input is the wire format. Native Sirius release
+integration remains unverified. To check the prototype, set `PINGPP_REPO`
+to an absolute path to a Git checkout at
+`24ac3f261cfeee2576b95b82e81231671a730885` and run
+`go test ./adapter/pingpp -run '^TestRealEmitter$' -count=1`. The test skips
+when the variable is unset and fails on an incompatible configured checkout.
+
+With the prototype binary installed, you can pipe its output into Scribe.
 
 ```sh
 set -o pipefail

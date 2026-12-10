@@ -3203,3 +3203,10 @@ Phase 3 stays paused; live consumer persistence remains separate.
 
 Validation: make check (/tmp/scribe1140-check.log). Installed-service POST smoke
 is separate operational evidence.
+
+## ping++ producer provenance and decoder conformance
+
+The README pins the optional prototype emitter and distinguishes it from the
+audited Sirius pin, default branch and PR #1 snapshots. Default CI exercises
+the inert decoder fixture through clean EOF and rejects a truncated trailing
+document. The opt-in emitter check requires the documented prototype revision.
