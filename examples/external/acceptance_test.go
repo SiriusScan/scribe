@@ -286,12 +286,20 @@ func TestCancellation(t *testing.T) {
 	engine := newEngine(t, lua54.Limits{}, 0)
 	task := taskFor(f.target, scriptSource(t), map[string]any{"path": "/slow"})
 
-	t.Run("already cancelled SDK context starts nothing", func(t *testing.T) {
+	t.Run("already cancelled SDK context reports unstarted task", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		results, err := runSDK(ctx, engine, task)
-		if !errors.Is(err, context.Canceled) || len(results) != 0 {
-			t.Fatalf("err=%v results=%d", err, len(results))
+		if !errors.Is(err, context.Canceled) || len(results) != 1 {
+			t.Fatalf("want context.Canceled and one terminal result, got err=%v results=%+v", err, results)
+		}
+		result := results[0]
+		if result.ScriptID != task.Script.ID || result.Status != scribe.Cancelled || result.Verdict != scribe.Unknown ||
+			result.Output.Data != nil || len(result.Output.Findings) != 0 {
+			t.Fatalf("want a cancelled, inconclusive result for the submitted script, got %+v", result)
+		}
+		if requests := f.requests.Load(); requests != 0 {
+			t.Fatalf("pre-cancelled run sent %d HTTP requests, want 0", requests)
 		}
 	})
 
