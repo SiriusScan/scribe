@@ -23,6 +23,17 @@ type fakeServiceRuntime struct {
 	execFn  func(context.Context, scribe.Task) (scribe.Output, error)
 }
 
+type delayedReader struct {
+	delay time.Duration
+	once  sync.Once
+	r     io.Reader
+}
+
+func (d *delayedReader) Read(p []byte) (int, error) {
+	d.once.Do(func() { time.Sleep(d.delay) })
+	return d.r.Read(p)
+}
+
 func (f *fakeServiceRuntime) Dialect() scribe.Dialect { return f.dialect }
 
 func (f *fakeServiceRuntime) Execute(ctx context.Context, task scribe.Task) (scribe.Output, error) {
@@ -452,11 +463,12 @@ func TestServiceRequestDeadlineClientCancelAndNoAdmissionLeak(t *testing.T) {
 			}, nil
 		}
 
-		// Pre-stream deadline: 1ns deadline expires during preparation before any JSONL output.
+		// Pre-stream deadline: body delivery outlasts RequestTimeout so the
+		// deadline expires before execution starts (works across OS timer ticks).
 		deadSvc, err := newHTTPService(servicePolicy{
 			MaxRequests:     1,
 			MaxInvocations:  1,
-			RequestTimeout:  time.Nanosecond,
+			RequestTimeout:  15 * time.Millisecond,
 			ShutdownTimeout: time.Second,
 			MaxCPU:          defaultMaxCPU,
 			MaxMemory:       defaultMaxMemory,
@@ -466,7 +478,8 @@ func TestServiceRequestDeadlineClientCancelAndNoAdmissionLeak(t *testing.T) {
 		}
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--host", "pre.invalid"}, nil, inertScript)
 		rec := httptest.NewRecorder()
-		deadSvc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		delayedBody := &delayedReader{delay: 60 * time.Millisecond, r: bytes.NewReader(body)}
+		deadSvc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", delayedBody))
 		if rec.Code != http.StatusGatewayTimeout {
 			t.Fatalf("pre-stream deadline status=%d, want 504 (body=%q)", rec.Code, rec.Body.String())
 		}
