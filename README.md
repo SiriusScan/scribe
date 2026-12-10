@@ -11,6 +11,12 @@ Version v0.2.0 provides an importable SDK. The native Sirius dialect and experim
 NSE profile have distinct contracts. **Full Nmap NSE compatibility has not been established; native Sirius capabilities
 are the development priority.** See the [compatibility contract](docs/compatibility.md).
 
+## Script contributions
+
+Submit community modules to the [SiriusScan community script repository](https://github.com/SiriusScan/sirius-scripts/tree/main/scribe).
+Submit Pro modules to the [private Pro script repository](https://github.com/SiriusScan/sirius-scripts-pro/tree/main/scribe).
+Keep runtime fixtures and API demonstrations under `testdata/` and `examples/`.
+
 ## Two script dialects
 
 - **`sirius`**: a versioned Lua 5.4 contract with structured findings and explicitly
