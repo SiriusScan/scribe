@@ -72,7 +72,7 @@ func TestPlannerTransports(t *testing.T) {
 					} else {
 						body, _ := json.Marshal(map[string]any{"args": args})
 						rec := httptest.NewRecorder()
-						runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+						runHandler(false).ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
 						if rec.Code != 200 {
 							t.Fatal(rec.Code, rec.Body.String())
 						}

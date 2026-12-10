@@ -136,6 +136,77 @@ func TestCLIRegistersHTTPForTheKnownEndpoint(t *testing.T) {
 	}
 }
 
+func TestInsecureTLSCLIAndServe(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "local TLS fixture")
+	}))
+	defer server.Close()
+	ip, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := scriptFile(t, `return {api_version=1, action=function()
+    return {data=sirius.call("http.get", "/").body}
+end}`)
+	args := []string{"--script", path, "--dialect", "sirius", "--host", ip, "--port", port, "--tls"}
+	assertResult := func(t *testing.T, output []byte, insecure bool) {
+		t.Helper()
+		var result scribe.Result
+		if err := json.Unmarshal(output, &result); err != nil {
+			t.Fatalf("missing structured result: %v (%s)", err, output)
+		}
+		if result.Verdict != scribe.Unknown || len(result.Output.Findings) != 0 {
+			t.Fatalf("unexpected verdict or findings: %+v", result)
+		}
+		if insecure {
+			if result.Status != scribe.Completed || result.Output.Data != "local TLS fixture" {
+				t.Fatalf("expected successful HTTP response: %+v", result)
+			}
+		} else if result.Status != scribe.Failed || !strings.Contains(result.Error, "certificate signed by unknown authority") {
+			t.Fatalf("expected certificate verification failure: %+v", result)
+		}
+	}
+	postRun := func(t *testing.T, handler http.Handler, args []string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(map[string][]string{"args": args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+		return rec
+	}
+	for _, tc := range []struct {
+		name     string
+		flag     []string
+		insecure bool
+	}{
+		{name: "verified by default"},
+		{name: "explicit opt-in", flag: []string{"--insecure-tls"}, insecure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, diag bytes.Buffer
+			if code := run(context.Background(), append(args, tc.flag...), &out, &diag); (code == 0) != tc.insecure {
+				t.Fatalf("CLI code=%d stdout=%s stderr=%s", code, &out, &diag)
+			}
+			assertResult(t, out.Bytes(), tc.insecure)
+
+			handler := runHandler(tc.insecure)
+			rec := postRun(t, handler, args)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("POST /run returned %d: %s", rec.Code, rec.Body)
+			}
+			assertResult(t, rec.Body.Bytes(), tc.insecure)
+			for _, flag := range []string{"--insecure-tls", "--insecure-tls=false", "-insecure-tls=true"} {
+				rec := postRun(t, handler, append(args, flag))
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "must be set at server startup") {
+					t.Fatalf("POST /run accepted %s: %d %s", flag, rec.Code, rec.Body)
+				}
+			}
+		})
+	}
+}
+
 func TestCLIReportsUnsupportedNSEModuleWithoutFallback(t *testing.T) {
 	path := scriptFile(t, `local nmap = require "nmap"
 hostrule = function() return true end

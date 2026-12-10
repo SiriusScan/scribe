@@ -63,6 +63,14 @@ endpoint. TLS is selected by `Target.TLS`; a fixed IP preserves logical Host and
 TLS server name. It returns `{status, headers, body}`. Header names are lowercase
 and values are arrays of strings. Non-2xx responses remain observations.
 
+HTTPS verifies server certificates using system roots by default. Go embedders
+can set `httpcap.Options.TLSConfig` to a `*tls.Config` with `RootCAs` for an
+internal CA. `httpcap.New` clones the config and uses the logical target host
+for certificate verification and SNI. The CLI's `--insecure-tls` flag disables
+HTTP server certificate verification for scanning hosts with self-signed or
+private-CA certificates. For `scribe serve`, set the flag at process startup.
+The HTTP response shape and explicit verdict contract apply in either mode.
+
 Absolute URLs, alternate authorities, fragments, and redirects are not followed.
 There is no ambient proxy, authentication, cookie jar, or automatic compression.
 The capability defaults to a 10-second request timeout, 1 MiB body limit, and

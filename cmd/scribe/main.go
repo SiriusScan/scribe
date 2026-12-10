@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -27,6 +28,9 @@ import (
 
 var version = "dev"
 var commit = "unknown"
+
+const insecureTLSFlag = "insecure-tls"
+const insecureTLSHelp = "disable HTTP server certificate verification when scanning hosts with self-signed or private-CA certificates"
 
 func buildVersion() string {
 	v, c := version, commit
@@ -105,7 +109,8 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	product := flags.String("product", "", "caller-supplied product identity")
 	service := flags.String("service", "", "caller-supplied service name")
 	state := flags.String("state", "", "caller-supplied port state, for example open; empty means unknown")
-	tls := flags.Bool("tls", false, "known endpoint uses TLS")
+	useTLS := flags.Bool("tls", false, "known endpoint uses TLS")
+	insecureTLS := flags.Bool(insecureTLSFlag, false, insecureTLSHelp)
 	argsJSON := flags.String("args", "{}", "script arguments as a JSON object (at most 64 KiB)")
 	plan := flags.Bool("plan", false, "report selection without executing scripts or probes")
 	moduleInterval := flags.Duration("module-interval", 0, "minimum interval between starts of the same dialect/script per run")
@@ -230,7 +235,7 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	if (*factsJSONL != "" && *factsPath != "") || (*pingppPath != "" && (*factsPath != "" || *factsJSONL != "")) {
 		return fail(errors.New("choose --facts, --facts-jsonl or --pingpp-jsonl"))
 	}
-	target := scribe.Target{Host: *host, IP: *ip, Port: uint16(*port), Protocol: *protocol, Product: *product, Service: *service, State: *state, TLS: *tls}
+	target := scribe.Target{Host: *host, IP: *ip, Port: uint16(*port), Protocol: *protocol, Product: *product, Service: *service, State: *state, TLS: *useTLS}
 	targets := []scribe.Target{target}
 	var targetStream func(context.Context) (scribe.Target, bool, error)
 	if *pingppPath == "-" {
@@ -353,7 +358,11 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	if err != nil {
 		return fail(err)
 	}
-	httpClient, err := httpcap.New(httpcap.Options{Timeout: *timeout})
+	httpOptions := httpcap.Options{Timeout: *timeout}
+	if *insecureTLS {
+		httpOptions.TLSConfig = &tls.Config{InsecureSkipVerify: true}
+	}
+	httpClient, err := httpcap.New(httpOptions)
 	if err != nil {
 		return fail(err)
 	}

@@ -26,7 +26,7 @@ func TestModulePacingTransports(t *testing.T) {
 				} else {
 					body, _ := json.Marshal(map[string]any{"args": args})
 					rec := httptest.NewRecorder()
-					runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+					runHandler(false).ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
 					out.Write(rec.Body.Bytes())
 					if rec.Code != 200 {
 						code = 1
@@ -75,7 +75,7 @@ func TestWindowTransports(t *testing.T) {
 				} else {
 					body, _ := json.Marshal(map[string]any{"args": args})
 					rec := httptest.NewRecorder()
-					runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+					runHandler(false).ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
 					out.Write(rec.Body.Bytes())
 					if rec.Code != 200 {
 						code = 1

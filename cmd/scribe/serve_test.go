@@ -16,7 +16,7 @@ func TestHTTPMatchesCLI(t *testing.T) {
 		run(context.Background(), args, &out, &diag)
 		body, _ := json.Marshal(map[string]any{"args": args})
 		rec := httptest.NewRecorder()
-		runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+		runHandler(false).ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
 		var cli, httpResult map[string]any
 		if err := json.Unmarshal(out.Bytes(), &cli); err != nil {
 			t.Fatal(err)
@@ -37,13 +37,13 @@ func TestHTTPMatchesCLI(t *testing.T) {
 func TestHTTPRejectsBadRequests(t *testing.T) {
 	for _, body := range []string{`{}`, `null`, `{"args":[]}`, `{"unknown":1}`, `{} {}`, `{"args":["serve"]}`, `{"args":["--host","invalid"]}`} {
 		rec := httptest.NewRecorder()
-		runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewBufferString(body)))
+		runHandler(false).ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewBufferString(body)))
 		if rec.Code != 400 {
 			t.Fatalf("%s: %d", body, rec.Code)
 		}
 	}
 	rec := httptest.NewRecorder()
-	runHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/run", nil))
+	runHandler(false).ServeHTTP(rec, httptest.NewRequest("GET", "/run", nil))
 	if rec.Code != 405 {
 		t.Fatal(rec.Code)
 	}
@@ -58,7 +58,7 @@ func TestHTTPInline(t *testing.T) {
 			}
 			body, _ := json.Marshal(map[string]any{"args": []string{"--dialect", "sirius", "--host", "example.internal"}, "scripts": []inlineScript{{ID: "check.lua", Source: source}}})
 			rec := httptest.NewRecorder()
-			runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+			runHandler(false).ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
 			var result map[string]any
 			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 				t.Fatal(err, rec.Body.String())
@@ -81,12 +81,12 @@ func TestHTTPInlineMixedAndOversize(t *testing.T) {
 	source := "return {api_version=1,action=function() return {verdict='unknown'} end}"
 	body, _ := json.Marshal(map[string]any{"args": []string{"--dialect", "sirius", "--host", "example.internal", "--script", scriptFile(t, source)}, "scripts": []inlineScript{{ID: "inline.lua", Source: source}}})
 	rec := httptest.NewRecorder()
-	runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+	runHandler(false).ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
 	if rec.Code != 200 || bytes.Count(rec.Body.Bytes(), []byte("\n")) != 2 {
 		t.Fatal(rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(bytes.Repeat([]byte(" "), 129<<10))))
+	runHandler(false).ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(bytes.Repeat([]byte(" "), 129<<10))))
 	if rec.Code != 400 {
 		t.Fatal(rec.Code)
 	}
