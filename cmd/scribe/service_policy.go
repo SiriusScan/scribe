@@ -42,7 +42,7 @@ type policyViolationError struct {
 
 func (e *policyViolationError) Error() string { return e.msg }
 
-// servicePolicy defines operator-owned ceilings for `scribe serve`.
+// servicePolicy defines operator-owned settings and ceilings for `scribe serve`.
 // Individual HTTP requests may tighten these limits but cannot exceed them.
 type servicePolicy struct {
 	MaxRequests     int
@@ -51,6 +51,7 @@ type servicePolicy struct {
 	ShutdownTimeout time.Duration
 	MaxCPU          uint64
 	MaxMemory       uint64
+	InsecureTLS     bool
 }
 
 func defaultServicePolicy() servicePolicy {

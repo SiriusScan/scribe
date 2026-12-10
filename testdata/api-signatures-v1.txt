@@ -508,6 +508,8 @@ capability/httpcap: type Options struct {
 	MaxBodyBytes int64
 
 	DisableReuse bool
+
+	TLSConfig *tls.Config
 }
 
 capability/localcap: const MaxBytes = 64 << 10
