@@ -70,15 +70,32 @@ type inlineScript struct {
 	Source string `json:"source"`
 }
 
+type runOptions struct {
+	inline         []inlineScript
+	facts          []scribe.Target
+	hasFacts       bool
+	input          io.Reader
+	policy         *servicePolicy
+	runtimeFactory runtimeFactory
+	wrapRuntime    func(scribe.Runtime) scribe.Runtime
+	onPolicyError  func(*policyViolationError)
+	onAdmitted     func()
+}
+
 func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
-	return runScriptsInput(ctx, argv, nil, os.Stdin, stdout, stderr)
+	return runWithOptions(ctx, argv, runOptions{input: os.Stdin}, stdout, stderr)
 }
 
 func runScripts(ctx context.Context, argv []string, inline []inlineScript, stdout, stderr io.Writer) int {
-	return runScriptsInput(ctx, argv, inline, nil, stdout, stderr)
+	return runWithOptions(ctx, argv, runOptions{inline: inline}, stdout, stderr)
 }
 
 func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, input io.Reader, stdout, stderr io.Writer) int {
+	return runWithOptions(ctx, argv, runOptions{inline: inline, input: input}, stdout, stderr)
+}
+
+func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout, stderr io.Writer) int {
+	inline, input := opts.inline, opts.input
 	if len(argv) > 0 && argv[0] == "serve" {
 		return serve(ctx, argv[1:], stderr)
 	}
@@ -160,9 +177,60 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	if *concurrency < 1 || *concurrency > 256 {
 		return fail(errors.New("--concurrency must be between 1 and 256"))
 	}
+	if opts.policy != nil {
+		explicit := make(map[string]bool)
+		flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+		budget := runBudget{
+			concurrency:       *concurrency,
+			hostConcurrency:   *hostConcurrency,
+			moduleConcurrency: *moduleConcurrency,
+			timeout:           *timeout,
+			cpu:               *cpu,
+			memory:            *memory,
+		}
+		if err := opts.policy.apply(&budget, explicit); err != nil {
+			var pErr *policyViolationError
+			if errors.As(err, &pErr) && opts.onPolicyError != nil {
+				opts.onPolicyError(pErr)
+			}
+			return fail(err)
+		}
+		*concurrency = budget.concurrency
+		*timeout = budget.timeout
+		*cpu = budget.cpu
+		*memory = budget.memory
+	}
+	engineOpts := scribe.Options{
+		Plan:                 *plan,
+		ScriptTimeout:        *timeout,
+		GlobalInterval:       *globalInterval,
+		ModuleInterval:       *moduleInterval,
+		ModuleConcurrency:    *moduleConcurrency,
+		SNMPCommunity:        *community,
+		StrictIdentification: *strict,
+		Exhaustive:           *exhaustive,
+		Concurrency:          *concurrency,
+		Window:               *window,
+		HostConcurrency:      *hostConcurrency,
+		HostInterval:         *hostInterval,
+		HostErrorBudget:      *hostErrors,
+		Strategy:             scribe.Strategy(*strategy),
+	}
+	if _, err := scribe.New(engineOpts, validationRuntime(scribe.Dialect(*dialect))); err != nil {
+		return fail(err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	if opts.onAdmitted != nil {
+		opts.onAdmitted()
+	}
 	if *listModules {
 		scripts := make([]scribe.Script, 0, len(paths)+len(inline))
 		for _, path := range paths {
+			if err := ctx.Err(); err != nil {
+				return fail(err)
+			}
 			source, err := readSource(path)
 			if err != nil {
 				return fail(err)
@@ -172,11 +240,17 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 		for _, item := range inline {
 			scripts = append(scripts, scribe.Script{ID: item.ID, Dialect: scribe.Dialect(*dialect), Source: []byte(item.Source)})
 		}
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 		index, err := scribe.NewIndex(scripts)
 		if err != nil {
 			return fail(err)
 		}
 		for _, module := range index.Modules() {
+			if err := ctx.Err(); err != nil {
+				return fail(err)
+			}
 			if err := json.NewEncoder(stdout).Encode(module); err != nil {
 				return fail(err)
 			}
@@ -186,6 +260,9 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	if *check {
 		failed := false
 		for _, path := range paths {
+			if err := ctx.Err(); err != nil {
+				return fail(err)
+			}
 			source, err := readSource(path)
 			if err == nil {
 				err = lua54.Check(scribe.Script{ID: filepath.Base(path), Dialect: scribe.Dialect(*dialect), Source: source})
@@ -208,6 +285,9 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 			}
 		}
 		for _, script := range inline {
+			if err := ctx.Err(); err != nil {
+				return fail(err)
+			}
 			err := lua54.Check(scribe.Script{ID: script.ID, Dialect: scribe.Dialect(*dialect), Source: []byte(script.Source)})
 			if err == nil && *strict {
 				err = scribe.CheckIdentification(scribe.Script{ID: script.ID, Dialect: scribe.Dialect(*dialect), Source: []byte(script.Source)})
@@ -227,7 +307,7 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 		}
 		return 0
 	}
-	if (*factsJSONL != "" && *factsPath != "") || (*pingppPath != "" && (*factsPath != "" || *factsJSONL != "")) {
+	if (*factsJSONL != "" && *factsPath != "") || (*pingppPath != "" && (*factsPath != "" || *factsJSONL != "")) || (opts.hasFacts && (*factsPath != "" || *factsJSONL != "" || *pingppPath != "")) {
 		return fail(errors.New("choose --facts, --facts-jsonl or --pingpp-jsonl"))
 	}
 	target := scribe.Target{Host: *host, IP: *ip, Port: uint16(*port), Protocol: *protocol, Product: *product, Service: *service, State: *state, TLS: *tls}
@@ -240,34 +320,26 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 		targetStream = pingpp.NewReader(input).Next
 		targets = nil
 	} else if *pingppPath != "" {
-		file, err := os.Open(*pingppPath)
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		file, err := openRegularFile(*pingppPath, "--pingpp-jsonl")
 		if err != nil {
 			return fail(err)
 		}
 		defer file.Close()
-		info, err := file.Stat()
-		if err != nil {
-			return fail(err)
-		}
-		if !info.Mode().IsRegular() {
-			return fail(errors.New("--pingpp-jsonl requires a regular file"))
-		}
 		targetStream = pingpp.NewReader(file).Next
 		targets = nil
 	}
 	if *factsJSONL != "" {
-		file, err := os.Open(*factsJSONL)
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		file, err := openRegularFile(*factsJSONL, "--facts-jsonl")
 		if err != nil {
 			return fail(err)
 		}
 		defer file.Close()
-		info, err := file.Stat()
-		if err != nil {
-			return fail(err)
-		}
-		if !info.Mode().IsRegular() {
-			return fail(errors.New("--facts-jsonl requires a regular file"))
-		}
 		scan := bufio.NewScanner(file)
 		scan.Buffer(make([]byte, 4096), 64<<10)
 		count := 0
@@ -299,7 +371,13 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 		}
 		targets = nil
 	}
+	if opts.hasFacts {
+		targets = opts.facts
+	}
 	if *factsPath != "" {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 		data, err := readSource(*factsPath)
 		if err != nil {
 			return fail(err)
@@ -333,6 +411,9 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	}
 	tasks := make([]scribe.Task, 0, len(paths))
 	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 		source, err := readSource(path)
 		if err != nil {
 			return fail(err)
@@ -363,7 +444,9 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 		Functions: map[string]scribe.Function{"http.get": httpClient.Function, "http.head": httpClient.HeadFunction, "http.post": httpClient.PostFunction, "http.put": httpClient.PutFunction, "http.patch": httpClient.PatchFunction, "tcp.exchange": tcpcap.Function, "udp.exchange": udpcap.Function},
 	}
 	var runtime scribe.Runtime
-	if *dialect == string(scribe.Sirius) {
+	if opts.runtimeFactory != nil {
+		runtime, err = opts.runtimeFactory(scribe.Dialect(*dialect), options)
+	} else if *dialect == string(scribe.Sirius) {
 		runtime, err = lua54.NewNative(options)
 	} else {
 		runtime, err = lua54.NewNSE(options)
@@ -371,12 +454,14 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	if err != nil {
 		return fail(err)
 	}
-	encoder := json.NewEncoder(stdout)
-	var observer func(scribe.Event) error
-	if *events {
-		observer = func(event scribe.Event) error { return encoder.Encode(event) }
+	if opts.wrapRuntime != nil {
+		runtime = opts.wrapRuntime(runtime)
 	}
-	engine, err := scribe.New(scribe.Options{OnEvent: observer, Plan: *plan, ScriptTimeout: *timeout, GlobalInterval: *globalInterval, ModuleInterval: *moduleInterval, ModuleConcurrency: *moduleConcurrency, SNMPCommunity: *community, StrictIdentification: *strict, Exhaustive: *exhaustive, Concurrency: *concurrency, Window: *window, HostConcurrency: *hostConcurrency, HostInterval: *hostInterval, HostErrorBudget: *hostErrors, Strategy: scribe.Strategy(*strategy)}, runtime)
+	encoder := json.NewEncoder(stdout)
+	if *events {
+		engineOpts.OnEvent = func(event scribe.Event) error { return encoder.Encode(event) }
+	}
+	engine, err := scribe.New(engineOpts, runtime)
 	if err != nil {
 		return fail(err)
 	}
@@ -406,7 +491,38 @@ func runScriptsInput(ctx context.Context, argv []string, inline []inlineScript, 
 	return 0
 }
 
+func openRegularFile(path, flagName string) (*os.File, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s requires a regular file", flagName)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	finfo, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, fmt.Errorf("%s requires a regular file", flagName)
+	}
+	return file, nil
+}
+
 func readSource(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("read script %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("read script %q: requires a regular file", path)
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("read script %q: %w", path, err)
@@ -420,4 +536,12 @@ func readSource(path string) ([]byte, error) {
 		return nil, fmt.Errorf("script %q must contain 1-%d bytes", path, scribe.MaxSourceBytes)
 	}
 	return source, nil
+}
+
+type validationRuntime scribe.Dialect
+
+func (r validationRuntime) Dialect() scribe.Dialect { return scribe.Dialect(r) }
+
+func (r validationRuntime) Execute(context.Context, scribe.Task) (scribe.Output, error) {
+	return scribe.Output{}, errors.New("validation runtime cannot execute")
 }

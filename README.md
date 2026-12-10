@@ -704,3 +704,20 @@ It does not perform multicast discovery or fetch advertised locations.
 Match blocks may use `"required_ports":[443,8443]` to require an endpoint port
 (maximum 64 nonzero ports). This combines with other fields and nested branches;
 `ports` remains advisory. A required port supplies no product identification.
+
+### HTTP service execution and shutdown budget
+
+`scribe serve` accepts operator-owned budget flags with finite defaults:
+`--max-requests` (default `4`), `--max-invocations` (default `8`, shared across
+all concurrent `POST /run` handlers), `--request-timeout` (default `1m`,
+parenting preparation and execution), `--shutdown-timeout` (default `5s`),
+`--max-cpu` (default `10000000`), and `--max-memory` (default `32 MiB`, Lua VM
+accounting per invocation, not process RSS). Requests may tighten these limits;
+explicit requests above service ceilings fail with HTTP 400 before preparation.
+Stable service reasons are published via `X-Scribe-Service-Reason`
+(`service_busy`, `service_policy_exceeded`, `request_deadline_exceeded`,
+`service_shutting_down`, `client_cancelled`) as a response header before
+streaming or a trailer after streaming starts, while preserving JSONL schema v1
+terminal records. Standalone CLI and Go SDK limits remain per-run. See
+[engine throughput](docs/engine-throughput.md#http-service-execution-and-shutdown-budget)
+for ownership boundaries, counter logging, and conservative deployment sizing.

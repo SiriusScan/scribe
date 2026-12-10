@@ -3203,3 +3203,25 @@ Phase 3 stays paused; live consumer persistence remains separate.
 
 Validation: make check (/tmp/scribe1140-check.log). Installed-service POST smoke
 is separate operational evidence.
+
+## HTTP service execution and shutdown budget (issue #11)
+
+`scribe serve` now owns finite startup ceilings (`--max-requests` 4,
+`--max-invocations` 8, `--request-timeout` 1m, `--shutdown-timeout` 5s,
+`--max-cpu` 10000000, `--max-memory` 32 MiB) normalized and validated through
+the shared runner configuration boundary before initial preparation. Omitted
+request limits tighten to service ceilings; explicit requests exceeding operator
+limits fail before script I/O or runtime creation. Simultaneous `POST /run`
+handlers share an aggregate invocation semaphore so concurrent batches cannot
+multiply the service ceiling, while standalone CLI and Go SDK limits remain
+per-run. Preparation and execution share one per-request wall-clock deadline;
+shutdown stops new admissions, cancels active and queued work, and waits a
+bounded interval for cooperative drain. Stable `X-Scribe-Service-Reason`
+headers/trailers cover busy, policy, deadline, shutdown, and client-cancel
+outcomes while preserving schema v1 JSONL terminal records on already-started
+streams. Correlated stderr counter logs omit script source, submitted data, and
+destination identifiers. Race-instrumented fake-runtime tests verify aggregate
+ceilings, pre-preparation rejection, deadline/client-cancel/shutdown draining,
+admission-leak recovery, and log redaction with zero network destinations or
+live scripts. No public SDK API change. Live consumer persistence remains
+separate; Phase 3 stays paused.
