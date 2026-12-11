@@ -72,6 +72,7 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 		return nil, err
 	}
 	observation["transport_encrypted"] = encrypted
+	observation["observed_on"] = time.Now().UTC().Format(time.DateOnly)
 	return observation, nil
 }
 
