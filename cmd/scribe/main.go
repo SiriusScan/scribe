@@ -19,6 +19,7 @@ import (
 
 	"github.com/SiriusScan/scribe"
 	"github.com/SiriusScan/scribe/adapter/pingpp"
+	"github.com/SiriusScan/scribe/capability/amqpcap"
 	"github.com/SiriusScan/scribe/capability/httpcap"
 	"github.com/SiriusScan/scribe/capability/tcpcap"
 	"github.com/SiriusScan/scribe/capability/udpcap"
@@ -441,7 +442,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 	defer httpClient.Close()
 	options := lua54.Options{
 		Limits:    lua54.Limits{CPU: *cpu, Memory: *memory, Timeout: *timeout},
-		Functions: map[string]scribe.Function{"http.get": httpClient.Function, "http.head": httpClient.HeadFunction, "http.post": httpClient.PostFunction, "http.put": httpClient.PutFunction, "http.patch": httpClient.PatchFunction, "tcp.exchange": tcpcap.Function, "udp.exchange": udpcap.Function},
+		Functions: map[string]scribe.Function{"http.get": httpClient.Function, "http.head": httpClient.HeadFunction, "http.post": httpClient.PostFunction, "http.put": httpClient.PutFunction, "http.patch": httpClient.PatchFunction, "amqp.negotiate": amqpcap.Function, "tcp.exchange": tcpcap.Function, "udp.exchange": udpcap.Function},
 	}
 	var runtime scribe.Runtime
 	if opts.runtimeFactory != nil {
