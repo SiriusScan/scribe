@@ -625,3 +625,55 @@ func TestValidationRejectsUnsupportedAndForgedInputsBeforeDialing(t *testing.T) 
 		t.Fatalf("expected TLS handshake error on plaintext server, got %v", err)
 	}
 }
+
+func TestHostInjectedTrustRootsAndStoreID(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	pki := newTestPKI(t, now)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(500),
+		Subject:      pkix.Name{CommonName: "injected.example.test"},
+		DNSNames:     []string{"injected.example.test"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, pki.intCert, &leafKey.PublicKey, pki.intKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip, port, _ := startTLSServer(t, &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER, pki.intCert.Raw}, PrivateKey: leafKey}},
+	})
+	client, err := New(Options{
+		Timeout:      2 * time.Second,
+		Now:          func() time.Time { return now },
+		TrustStoreID: "corp-roots-2026",
+		RootCerts:    []*x509.Certificate{pki.rootCert},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := scribe.Target{Host: "injected.example.test", IP: ip, Port: port, Protocol: "tcp", State: "open", TLS: true}
+	raw, err := client.Function(context.Background(), target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := raw.(map[string]any)["trust"].(map[string]any)
+	if trust["store_id"] != "corp-roots-2026" || trust["path_trusted"] != true || trust["verified"] != true {
+		t.Fatalf("injected trust = %#v", trust)
+	}
+	// trust_store_mode="none" still disables evaluation cleanly.
+	rawNone, err := client.Function(context.Background(), target, []any{map[string]any{"trust_store_mode": "none"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trustNone := rawNone.(map[string]any)["trust"].(map[string]any)
+	if trustNone["store_available"] != false || trustNone["evaluated"] != false {
+		t.Fatalf("trust_store_mode=none = %#v", trustNone)
+	}
+}

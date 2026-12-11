@@ -57,18 +57,36 @@ type Options struct {
 	Timeout time.Duration
 	// Now supplies the observation clock; nil uses time.Now.
 	Now func() time.Time
+	// Roots optionally supplies a host-configured default CA trust anchor pool,
+	// used instead of x509.SystemCertPool unless the caller selects trust_store_mode
+	// "none" or supplies explicit custom PEM anchors.
+	Roots *x509.CertPool
+	// TrustStoreID labels the injected trust store (defaults to "injected" when
+	// Roots or RootCerts is set, or "system" for the OS trust store).
+	TrustStoreID string
+	// RootCerts optionally supplies the parsed certificates in the injected trust
+	// store for exact anchor digest matching and local OCSP issuer verification.
+	// If Roots is nil and RootCerts is non-empty, a CertPool is built from RootCerts.
+	RootCerts []*x509.Certificate
 }
 
 // Client inspects the presented TLS certificate chain of the task's TCP endpoint.
 type Client struct {
-	timeout time.Duration
-	now     func() time.Time
+	timeout      time.Duration
+	now          func() time.Time
+	roots        *x509.CertPool
+	trustStoreID string
+	rootCerts    []*x509.Certificate
+	anchorBySHA  map[string]*x509.Certificate
 }
 
 // New creates a bounded certificate-chain capability client.
 func New(options Options) (*Client, error) {
 	if options.Timeout < 0 {
 		return nil, fmt.Errorf("TLS certificate-chain timeout must be positive")
+	}
+	if options.TrustStoreID != "" && !isValidTrustStoreID(options.TrustStoreID) {
+		return nil, fmt.Errorf("invalid TLS certificate-chain trust_store_id")
 	}
 	timeout := options.Timeout
 	if timeout == 0 {
@@ -78,7 +96,37 @@ func New(options Options) (*Client, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Client{timeout: timeout, now: now}, nil
+	roots := options.Roots
+	var rootCerts []*x509.Certificate
+	var anchorBySHA map[string]*x509.Certificate
+	if len(options.RootCerts) > 0 {
+		if len(options.RootCerts) > maxTrustAnchors {
+			return nil, fmt.Errorf("TLS certificate-chain root certificates exceed maximum %d", maxTrustAnchors)
+		}
+		if roots == nil {
+			roots = x509.NewCertPool()
+		}
+		rootCerts = make([]*x509.Certificate, 0, len(options.RootCerts))
+		anchorBySHA = make(map[string]*x509.Certificate, len(options.RootCerts))
+		for _, cert := range options.RootCerts {
+			if cert == nil {
+				return nil, fmt.Errorf("TLS certificate-chain root certificate must not be nil")
+			}
+			if options.Roots == nil {
+				roots.AddCert(cert)
+			}
+			rootCerts = append(rootCerts, cert)
+			anchorBySHA[sha256Hex(cert.Raw)] = cert
+		}
+	}
+	return &Client{
+		timeout:      timeout,
+		now:          now,
+		roots:        roots,
+		trustStoreID: options.TrustStoreID,
+		rootCerts:    rootCerts,
+		anchorBySHA:  anchorBySHA,
+	}, nil
 }
 
 // Function implements scribe.Function with default finite options.
@@ -118,7 +166,7 @@ func (c *Client) Function(ctx context.Context, target scribe.Target, args []any)
 	}
 
 	sni, expectedName, expectedNameType := resolveNames(target, opts)
-	trustCfg, err := loadTrustStore(opts)
+	trustCfg, err := c.loadTrustStore(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +342,7 @@ type trustStoreConfig struct {
 	anchorBySHA   map[string]*x509.Certificate
 }
 
-func loadTrustStore(opts callOptions) (trustStoreConfig, error) {
+func (c *Client) loadTrustStore(opts callOptions) (trustStoreConfig, error) {
 	if opts.trustStoreMode == "none" {
 		return trustStoreConfig{}, nil
 	}
@@ -336,6 +384,23 @@ func loadTrustStore(opts callOptions) (trustStoreConfig, error) {
 			roots:         pool,
 			customAnchors: anchors,
 			anchorBySHA:   bySHA,
+		}, nil
+	}
+
+	if c.roots != nil {
+		id := opts.trustStoreID
+		if id == "" {
+			id = c.trustStoreID
+		}
+		if id == "" {
+			id = "injected"
+		}
+		return trustStoreConfig{
+			storeID:       id,
+			available:     true,
+			roots:         c.roots,
+			customAnchors: c.rootCerts,
+			anchorBySHA:   c.anchorBySHA,
 		}, nil
 	}
 
