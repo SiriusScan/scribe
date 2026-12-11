@@ -3225,3 +3225,26 @@ ceilings, pre-preparation rejection, deadline/client-cancel/shutdown draining,
 admission-leak recovery, and log redaction with zero network destinations or
 live scripts. No public SDK API change. Live consumer persistence remains
 separate; Phase 3 stays paused.
+
+## Staged, reversible systemd service packaging (issue #10)
+
+Split CLI/service deployment into separate `build`, `install` (CLI-only, never
+calls `systemctl`), `stage` (writes only under nonempty `DESTDIR`, renders
+prefix-matched `ExecStart`, never calls `systemctl`), `validate-service`,
+`activate-service`, and `rollback-service` steps backed by one POSIX helper
+(`scripts/deploy-service.sh`). `make install-service` composes `build`, isolated
+temporary `stage`, and `activate-service` so upgrades reload and restart strictly
+once after pre-activation validation. Moved apps01-specific account, checkout
+working directory, and LAN bind address out of `deploy/scribe.service` into
+`deploy/apps01.override.conf.example`; the base unit now defaults to loopback
+(`127.0.0.1:8080`), `DynamicUser=yes`, `StateDirectory=scribe`, and
+least-privilege filesystem restrictions. Activation snapshots the prior binary,
+unit, and modified drop-in, verifies installed `--version` and service health,
+and automatically restores the previous deployment on failure (reporting failed
+step and version/commit), while preserving existing machine-local drop-ins across
+ordinary upgrades. Offline packaging tests in `internal/deploy/packaging_test.go`
+cover stage isolation, custom prefixes, clean-install validation (including
+`systemd-analyze --root` when installed), drop-in preservation/rejection, single
+activation, automatic/manual rollback, and CLI-only install without sudo, network
+workloads, or modifying any live service. No public SDK API change; Phase 3 stays
+paused.

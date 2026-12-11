@@ -1,0 +1,14 @@
+# Explicit machine-local systemd drop-in for apps01.
+# Install to /etc/systemd/system/scribe.service.d/override.conf
+# (for example via DROPIN=deploy/apps01.override.conf.example on initial setup;
+# subsequent upgrades preserve an existing machine-local drop-in automatically).
+[Service]
+DynamicUser=no
+User=agi
+Group=agi
+StateDirectory=
+ProtectSystem=full
+ProtectHome=no
+WorkingDirectory=/home/agi/Projects/scribe
+ExecStart=
+ExecStart=/usr/local/bin/scribe serve --listen 192.168.123.22:18081

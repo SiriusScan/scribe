@@ -5,15 +5,16 @@ After=network-online.target
 
 [Service]
 Type=simple
-User=agi
-Group=agi
-WorkingDirectory=/home/agi/Projects/scribe
-ExecStart=/usr/local/bin/scribe serve --listen 192.168.123.22:18081
+DynamicUser=yes
+StateDirectory=scribe
+WorkingDirectory=/var/lib/scribe
+ExecStart=/usr/local/bin/scribe serve --listen 127.0.0.1:8080
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=full
+ProtectSystem=strict
+ProtectHome=true
 UMask=0077
 
 [Install]
