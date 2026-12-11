@@ -243,6 +243,34 @@ func TestLoopbackPreSessionSMB23NegotiateOnly(t *testing.T) {
 	if !slices.Equal(m["offered_dialects"].([]string), offeredDialectNames) {
 		t.Fatalf("offered_dialects = %#v", m["offered_dialects"])
 	}
+	if !slices.Equal(m["offered_encryption_ciphers"].([]string), offeredCipherNames) {
+		t.Fatalf("offered_encryption_ciphers = %#v", m["offered_encryption_ciphers"])
+	}
+	if m["encryption_context_present"] != true {
+		t.Fatalf("encryption_context_present = %#v", m["encryption_context_present"])
+	}
+	// Verify full SMB2/3 dialect offer and SMB 3.1.1 encryption context on wire.
+	pkt := req[netbiosHeaderLen:]
+	if dCount := binary.LittleEndian.Uint16(pkt[66:68]); dCount != uint16(len(offeredDialectCodes)) {
+		t.Fatalf("DialectCount = %d, want %d", dCount, len(offeredDialectCodes))
+	}
+	for i, wantD := range offeredDialectCodes {
+		if gotD := binary.LittleEndian.Uint16(pkt[100+2*i : 102+2*i]); gotD != wantD {
+			t.Fatalf("dialect[%d] = 0x%04x, want 0x%04x", i, gotD, wantD)
+		}
+	}
+	if caps := binary.LittleEndian.Uint32(pkt[72:76]); caps&smb2GlobalCapEncryption == 0 {
+		t.Fatalf("client Capabilities 0x%08x omitted SMB2_GLOBAL_CAP_ENCRYPTION", caps)
+	}
+	if ctxCount := binary.LittleEndian.Uint16(pkt[96:98]); ctxCount != 2 {
+		t.Fatalf("NegotiateContextCount = %d, want 2", ctxCount)
+	}
+	if ctxType := binary.LittleEndian.Uint16(pkt[160:162]); ctxType != ctxEncryptionCaps {
+		t.Fatalf("context[1] type = 0x%04x, want 0x0002", ctxType)
+	}
+	if cCount := binary.LittleEndian.Uint16(pkt[168:170]); cCount != 4 {
+		t.Fatalf("offered CipherCount = %d, want 4", cCount)
+	}
 }
 
 func TestDialectsAndSigningModes(t *testing.T) {
@@ -265,11 +293,19 @@ func TestDialectsAndSigningModes(t *testing.T) {
 			wantCipher:     "AES-256-GCM",
 		},
 		{
-			name:           "SMB 3.1.1 signing required bit alone",
+			name:           "SMB 3.1.1 signing required bit alone with CipherId 0",
 			opts:           smbRespOpts{dialect: dialectSMB311, securityMode: smb2SigningRequired, contexts: []rawNegCtx{preauthCtx(preauthHashSHA512), encCtx(cipherNone)}},
 			wantDialect:    "3.1.1",
 			wantEnabled:    false,
 			wantRequired:   true,
+			wantEncCapable: false,
+		},
+		{
+			name:           "SMB 3.1.1 omits encryption context even with GlobalCapEncryption set",
+			opts:           smbRespOpts{dialect: dialectSMB311, securityMode: smb2SigningEnabled, capabilities: smb2GlobalCapEncryption, contexts: []rawNegCtx{preauthCtx(preauthHashSHA512)}},
+			wantDialect:    "3.1.1",
+			wantEnabled:    true,
+			wantRequired:   false,
 			wantEncCapable: false,
 		},
 		{
@@ -393,6 +429,23 @@ func TestDecodeEdgeCases(t *testing.T) {
 	p311 := buildTestNegotiatePayload(smbRespOpts{dialect: dialectSMB311, securityMode: smb2SigningEnabled, contexts: []rawNegCtx{preauthCtx(preauthHashSHA512)}})
 	if res := DecodeNegotiateResponse(p311[:len(p311)-5]); res.ObservationComplete || !res.Truncated || res.ErrorCode != "truncated_negotiate_context" {
 		t.Fatalf("truncated 3.1.1 ctx = %+v", res)
+	}
+
+	// Distinguish SMB 3.1.1 CipherId=0 (context present) vs omitted encryption context
+	pNone := buildTestNegotiatePayload(smbRespOpts{dialect: dialectSMB311, securityMode: smb2SigningEnabled, contexts: []rawNegCtx{preauthCtx(preauthHashSHA512), encCtx(cipherNone)}})
+	if res := DecodeNegotiateResponse(pNone); !res.ObservationComplete || res.EncryptionCapable || !res.EncryptionContextPresent {
+		t.Fatalf("3.1.1 cipherNone = %+v", res)
+	}
+	pOmitted := buildTestNegotiatePayload(smbRespOpts{dialect: dialectSMB311, securityMode: smb2SigningEnabled, capabilities: smb2GlobalCapEncryption, contexts: []rawNegCtx{preauthCtx(preauthHashSHA512)}})
+	if res := DecodeNegotiateResponse(pOmitted); !res.ObservationComplete || res.EncryptionCapable || res.EncryptionContextPresent {
+		t.Fatalf("3.1.1 omitted enc ctx = %+v", res)
+	}
+
+	// Trailing bytes in SMB 3.1.1 encryption context rejected
+	badEnc := rawNegCtx{ctxType: ctxEncryptionCaps, data: []byte{1, 0, 2, 0, 0, 0}}
+	pBadEnc := buildTestNegotiatePayload(smbRespOpts{dialect: dialectSMB311, securityMode: smb2SigningEnabled, contexts: []rawNegCtx{preauthCtx(preauthHashSHA512), badEnc}})
+	if res := DecodeNegotiateResponse(pBadEnc); res.ObservationComplete || res.ErrorCode != "invalid_encryption_context" {
+		t.Fatalf("bad enc ctx = %+v", res)
 	}
 }
 

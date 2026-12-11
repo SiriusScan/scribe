@@ -88,6 +88,13 @@ var (
 		"3.0.2",
 		"3.1.1",
 	}
+
+	offeredCipherNames = []string{
+		"AES-128-GCM",
+		"AES-128-CCM",
+		"AES-256-GCM",
+		"AES-256-CCM",
+	}
 )
 
 // Options configures bounded SMB2/3 pre-session NEGOTIATE acquisition. Zero
@@ -130,21 +137,23 @@ func New(options Options) (*Client, error) {
 
 // Result summarizes a decoded MS-SMB2 pre-session NEGOTIATE response.
 type Result struct {
-	ProtocolValid        bool
-	ObservationComplete  bool
-	Truncated            bool
-	Dialect              string
-	DialectRevision      string
-	SigningEnabled       bool
-	SigningRequired      bool
-	EncryptionCapable    bool
-	PreauthIntegrityHash string
-	EncryptionCipher     string
-	SigningAlgorithm     string
-	StatusCode           uint32
-	OfferedDialects      []string
-	ErrorCode            string
-	BytesRead            int64
+	ProtocolValid            bool
+	ObservationComplete      bool
+	Truncated                bool
+	Dialect                  string
+	DialectRevision          string
+	SigningEnabled           bool
+	SigningRequired          bool
+	EncryptionCapable        bool
+	EncryptionContextPresent bool
+	PreauthIntegrityHash     string
+	EncryptionCipher         string
+	SigningAlgorithm         string
+	StatusCode               uint32
+	OfferedDialects          []string
+	OfferedEncryptionCiphers []string
+	ErrorCode                string
+	BytesRead                int64
 }
 
 var defaultClient = &Client{
@@ -215,42 +224,47 @@ func (c *Client) Function(ctx context.Context, target scribe.Target, args []any)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			return resultToMap(Result{
-				OfferedDialects: offeredDialectsCopy(),
-				ErrorCode:       "empty_response",
-				BytesRead:       int64(n),
+				OfferedDialects:          offeredDialectsCopy(),
+				OfferedEncryptionCiphers: offeredCiphersCopy(),
+				ErrorCode:                "empty_response",
+				BytesRead:                int64(n),
 			}), nil
 		}
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			return resultToMap(Result{
-				Truncated:       true,
-				OfferedDialects: offeredDialectsCopy(),
-				ErrorCode:       "truncated_netbios_header",
-				BytesRead:       int64(n),
+				Truncated:                true,
+				OfferedDialects:          offeredDialectsCopy(),
+				OfferedEncryptionCiphers: offeredCiphersCopy(),
+				ErrorCode:                "truncated_netbios_header",
+				BytesRead:                int64(n),
 			}), nil
 		}
 		return nil, err
 	}
 	if nbHeader[0] != 0x00 {
 		return resultToMap(Result{
-			OfferedDialects: offeredDialectsCopy(),
-			ErrorCode:       "invalid_netbios_header",
-			BytesRead:       int64(netbiosHeaderLen),
+			OfferedDialects:          offeredDialectsCopy(),
+			OfferedEncryptionCiphers: offeredCiphersCopy(),
+			ErrorCode:                "invalid_netbios_header",
+			BytesRead:                int64(netbiosHeaderLen),
 		}), nil
 	}
 	frameLen := int(nbHeader[1])<<16 | int(nbHeader[2])<<8 | int(nbHeader[3])
 	if frameLen == 0 {
 		return resultToMap(Result{
-			OfferedDialects: offeredDialectsCopy(),
-			ErrorCode:       "empty_frame",
-			BytesRead:       int64(netbiosHeaderLen),
+			OfferedDialects:          offeredDialectsCopy(),
+			OfferedEncryptionCiphers: offeredCiphersCopy(),
+			ErrorCode:                "empty_frame",
+			BytesRead:                int64(netbiosHeaderLen),
 		}), nil
 	}
 	if int64(frameLen) > c.maxReadBytes {
 		return resultToMap(Result{
-			Truncated:       true,
-			OfferedDialects: offeredDialectsCopy(),
-			ErrorCode:       "frame_too_large",
-			BytesRead:       int64(netbiosHeaderLen),
+			Truncated:                true,
+			OfferedDialects:          offeredDialectsCopy(),
+			OfferedEncryptionCiphers: offeredCiphersCopy(),
+			ErrorCode:                "frame_too_large",
+			BytesRead:                int64(netbiosHeaderLen),
 		}), nil
 	}
 
@@ -259,10 +273,11 @@ func (c *Client) Function(ctx context.Context, target scribe.Target, args []any)
 	if err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return resultToMap(Result{
-				Truncated:       true,
-				OfferedDialects: offeredDialectsCopy(),
-				ErrorCode:       "truncated_response",
-				BytesRead:       int64(netbiosHeaderLen + n),
+				Truncated:                true,
+				OfferedDialects:          offeredDialectsCopy(),
+				OfferedEncryptionCiphers: offeredCiphersCopy(),
+				ErrorCode:                "truncated_response",
+				BytesRead:                int64(netbiosHeaderLen + n),
 			}), nil
 		}
 		return nil, err
@@ -277,8 +292,9 @@ func (c *Client) Function(ctx context.Context, target scribe.Target, args []any)
 // payload (excluding the 4-byte Direct TCP NetBIOS Session Service header).
 func DecodeNegotiateResponse(payload []byte) Result {
 	res := Result{
-		OfferedDialects: offeredDialectsCopy(),
-		BytesRead:       int64(len(payload)),
+		OfferedDialects:          offeredDialectsCopy(),
+		OfferedEncryptionCiphers: offeredCiphersCopy(),
+		BytesRead:                int64(len(payload)),
 	}
 	if len(payload) < 4 {
 		res.Truncated = true
@@ -446,7 +462,7 @@ func parseSMB311Contexts(payload []byte, ctxOffset uint32, ctxCount uint16, secB
 			}
 			hashCount := binary.LittleEndian.Uint16(ctxData[0:2])
 			saltLen := int(binary.LittleEndian.Uint16(ctxData[2:4]))
-			if hashCount != 1 || 4+2+saltLen > len(ctxData) {
+			if hashCount != 1 || 4+2+saltLen != len(ctxData) {
 				return "invalid_preauth_integrity_context", false
 			}
 			hashAlg := binary.LittleEndian.Uint16(ctxData[4:6])
@@ -460,13 +476,14 @@ func parseSMB311Contexts(payload []byte, ctxOffset uint32, ctxCount uint16, secB
 			if sawEncryption {
 				return "invalid_negotiate_contexts", false
 			}
-			if len(ctxData) < 4 {
+			if len(ctxData) != 4 {
 				return "invalid_encryption_context", false
 			}
 			cipherCount := binary.LittleEndian.Uint16(ctxData[0:2])
 			if cipherCount != 1 {
 				return "invalid_encryption_context", false
 			}
+			res.EncryptionContextPresent = true
 			cipherID := binary.LittleEndian.Uint16(ctxData[2:4])
 			switch cipherID {
 			case cipherNone:
@@ -492,7 +509,7 @@ func parseSMB311Contexts(payload []byte, ctxOffset uint32, ctxCount uint16, secB
 			if sawSigning {
 				return "invalid_negotiate_contexts", false
 			}
-			if len(ctxData) < 4 {
+			if len(ctxData) != 4 {
 				return "invalid_signing_context", false
 			}
 			algCount := binary.LittleEndian.Uint16(ctxData[0:2])
@@ -545,6 +562,12 @@ func dialectRevisionName(rev uint16) (string, bool) {
 func offeredDialectsCopy() []string {
 	out := make([]string, len(offeredDialectNames))
 	copy(out, offeredDialectNames)
+	return out
+}
+
+func offeredCiphersCopy() []string {
+	out := make([]string, len(offeredCipherNames))
+	copy(out, offeredCipherNames)
 	return out
 }
 
@@ -647,17 +670,19 @@ func writeAll(w io.Writer, data []byte) error {
 
 func resultToMap(r Result) map[string]any {
 	out := map[string]any{
-		"protocol_valid":       r.ProtocolValid,
-		"observation_complete": r.ObservationComplete,
-		"truncated":            r.Truncated,
-		"dialect":              r.Dialect,
-		"dialect_revision":     r.DialectRevision,
-		"signing_enabled":      r.SigningEnabled,
-		"signing_required":     r.SigningRequired,
-		"encryption_capable":   r.EncryptionCapable,
-		"status_code":          int64(r.StatusCode),
-		"offered_dialects":     r.OfferedDialects,
-		"bytes_read":           r.BytesRead,
+		"protocol_valid":             r.ProtocolValid,
+		"observation_complete":       r.ObservationComplete,
+		"truncated":                  r.Truncated,
+		"dialect":                    r.Dialect,
+		"dialect_revision":           r.DialectRevision,
+		"signing_enabled":            r.SigningEnabled,
+		"signing_required":           r.SigningRequired,
+		"encryption_capable":         r.EncryptionCapable,
+		"encryption_context_present": r.EncryptionContextPresent,
+		"status_code":                int64(r.StatusCode),
+		"offered_dialects":           r.OfferedDialects,
+		"offered_encryption_ciphers": r.OfferedEncryptionCiphers,
+		"bytes_read":                 r.BytesRead,
 	}
 	if r.PreauthIntegrityHash != "" {
 		out["preauth_integrity_hash"] = r.PreauthIntegrityHash
