@@ -677,3 +677,119 @@ func TestHostInjectedTrustRootsAndStoreID(t *testing.T) {
 		t.Fatalf("trust_store_mode=none = %#v", trustNone)
 	}
 }
+
+func TestHostOwnedKnownSharedKeyRecordsLeafOnlyAndInventedRecordRejected(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	pki := newTestPKI(t, now)
+	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(600),
+		Subject:      pkix.Name{CommonName: "shared-key.example.test"},
+		DNSNames:     []string{"shared-key.example.test"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, pki.intCert, &leafKey.PublicKey, pki.intKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafCert, _ := x509.ParseCertificate(leafDER)
+
+	ip, port, _ := startTLSServer(t, &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER, pki.intCert.Raw}, PrivateKey: leafKey}},
+	})
+	target := scribe.Target{Host: "shared-key.example.test", IP: ip, Port: port, Protocol: "tcp", State: "open", TLS: true}
+
+	// 1. Default client without host KnownSharedKeys -> no_trusted_records.
+	defaultClient, _ := New(Options{Timeout: 2 * time.Second, Now: func() time.Time { return now }})
+	raw, err := defaultClient.Function(context.Background(), target, []any{map[string]any{
+		"trust_store_mode":           "none",
+		"known_shared_key_record_id": "invented-record",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ksk := raw.(map[string]any)["known_shared_key"].(map[string]any)
+	if ksk["evaluated"] != false || ksk["matched"] != false || ksk["status"] != "no_trusted_records" {
+		t.Fatalf("empty known_shared_key = %#v", ksk)
+	}
+
+	// 2. Host configures two trusted records: one bound to the intermediate CA (pos 1),
+	//    and one bound to the leaf SPKI (pos 0).
+	leafSPKI := sha256Hex(leafCert.RawSubjectPublicKeyInfo)
+	intCertSHA := sha256Hex(pki.intCert.Raw)
+	intSPKI := sha256Hex(pki.intCert.RawSubjectPublicKeyInfo)
+	trustedClient, err := New(Options{
+		Timeout: 2 * time.Second,
+		Now:     func() time.Time { return now },
+		KnownSharedKeys: []SharedKeyRecord{
+			{
+				RecordID:     "int-ca-only-record",
+				Source:       "vendor-advisory-int",
+				ListRevision: "curated-2026-01",
+				CertSHA256:   intCertSHA,
+				SPKISHA256:   intSPKI,
+			},
+			{
+				RecordID:     "leaf-spki-record",
+				Source:       "vendor-advisory-leaf",
+				ListRevision: "curated-2026-01",
+				SPKISHA256:   leafSPKI,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Selecting the intermediate CA record must NOT match because only the leaf (pos 0) represents this endpoint's key.
+	rawInt, err := trustedClient.Function(context.Background(), target, []any{map[string]any{
+		"trust_store_mode":           "none",
+		"known_shared_key_record_id": "int-ca-only-record",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kskInt := rawInt.(map[string]any)["known_shared_key"].(map[string]any)
+	if kskInt["evaluated"] != true || kskInt["matched"] != false || kskInt["status"] != "not_matched" {
+		t.Fatalf("intermediate CA record unexpectedly matched: %#v", kskInt)
+	}
+
+	// Invented record ID must return record_not_found and never match.
+	rawInv, err := trustedClient.Function(context.Background(), target, []any{map[string]any{
+		"trust_store_mode":           "none",
+		"known_shared_key_record_id": "made-up-advisory",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kskInv := rawInv.(map[string]any)["known_shared_key"].(map[string]any)
+	if kskInv["evaluated"] != false || kskInv["matched"] != false || kskInv["status"] != "record_not_found" {
+		t.Fatalf("invented record_id = %#v", kskInv)
+	}
+
+	// Selecting the exact leaf record matches with its bound provenance source and revision.
+	rawLeaf, err := trustedClient.Function(context.Background(), target, []any{map[string]any{
+		"trust_store_mode":           "none",
+		"known_shared_key_record_id": "leaf-spki-record",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kskLeaf := rawLeaf.(map[string]any)["known_shared_key"].(map[string]any)
+	if kskLeaf["evaluated"] != true || kskLeaf["matched"] != true || kskLeaf["status"] != "matched" ||
+		kskLeaf["record_id"] != "leaf-spki-record" ||
+		kskLeaf["provenance_source"] != "vendor-advisory-leaf" ||
+		kskLeaf["list_revision"] != "curated-2026-01" ||
+		kskLeaf["matched_digest"] != leafSPKI ||
+		kskLeaf["match_target"] != "leaf_spki_sha256" {
+		t.Fatalf("leaf shared key match = %#v", kskLeaf)
+	}
+
+	// Malformed host records must fail New().
+	if _, err := New(Options{KnownSharedKeys: []SharedKeyRecord{{RecordID: "bad", Source: "s", ListRevision: "r"}}}); err == nil {
+		t.Fatal("record without digest accepted")
+	}
+}

@@ -32,12 +32,14 @@ const (
 	Name = "tls.certificate_chain"
 
 	defaultTimeout     = 5 * time.Second
-	maxChainCerts      = 16
-	maxTrustPEMBytes   = 64 << 10
-	maxTrustAnchors    = 32
-	maxDNBytes         = 256
-	maxHostNameBytes   = 253
-	maxTrustStoreIDLen = 64
+	maxChainCerts       = 16
+	maxTrustPEMBytes    = 64 << 10
+	maxTrustAnchors     = 32
+	maxSharedKeyRecords = 256
+	maxDNBytes          = 256
+	maxHostNameBytes    = 253
+	maxTrustStoreIDLen  = 64
+	maxSourceLen        = 128
 )
 
 var (
@@ -50,6 +52,18 @@ var (
 	oidDSAWithSHA1 = asn1.ObjectIdentifier{1, 2, 840, 10040, 4, 3}
 	oidECDSASHA1   = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 1}
 )
+
+// SharedKeyRecord is a host-owned, trusted vendor-confirmed compromised-key
+// policy record binding an exact leaf certificate or SPKI SHA-256 digest to
+// its curated provenance source and list revision. Records are configured only
+// by the host embedder and never accepted from Lua args or target metadata.
+type SharedKeyRecord struct {
+	RecordID     string
+	Source       string
+	ListRevision string
+	CertSHA256   string
+	SPKISHA256   string
+}
 
 // Options bounds one certificate-chain observation. Zero fields use finite defaults.
 type Options struct {
@@ -68,16 +82,20 @@ type Options struct {
 	// store for exact anchor digest matching and local OCSP issuer verification.
 	// If Roots is nil and RootCerts is non-empty, a CertPool is built from RootCerts.
 	RootCerts []*x509.Certificate
+	// KnownSharedKeys optionally supplies host-owned, vendor-confirmed compromised
+	// leaf certificate/SPKI records evaluated strictly against the presented leaf.
+	KnownSharedKeys []SharedKeyRecord
 }
 
 // Client inspects the presented TLS certificate chain of the task's TCP endpoint.
 type Client struct {
-	timeout      time.Duration
-	now          func() time.Time
-	roots        *x509.CertPool
-	trustStoreID string
-	rootCerts    []*x509.Certificate
-	anchorBySHA  map[string]*x509.Certificate
+	timeout         time.Duration
+	now             func() time.Time
+	roots           *x509.CertPool
+	trustStoreID    string
+	rootCerts       []*x509.Certificate
+	anchorBySHA     map[string]*x509.Certificate
+	knownSharedKeys []SharedKeyRecord
 }
 
 // New creates a bounded certificate-chain capability client.
@@ -119,14 +137,75 @@ func New(options Options) (*Client, error) {
 			anchorBySHA[sha256Hex(cert.Raw)] = cert
 		}
 	}
+	var sharedKeys []SharedKeyRecord
+	if len(options.KnownSharedKeys) > 0 {
+		if len(options.KnownSharedKeys) > maxSharedKeyRecords {
+			return nil, fmt.Errorf("TLS certificate-chain known shared-key records exceed maximum %d", maxSharedKeyRecords)
+		}
+		seenIDs := make(map[string]bool, len(options.KnownSharedKeys))
+		sharedKeys = make([]SharedKeyRecord, 0, len(options.KnownSharedKeys))
+		for _, rec := range options.KnownSharedKeys {
+			if err := validateSharedKeyRecord(rec); err != nil {
+				return nil, err
+			}
+			if seenIDs[rec.RecordID] {
+				return nil, fmt.Errorf("duplicate known shared-key record_id %q", rec.RecordID)
+			}
+			seenIDs[rec.RecordID] = true
+			sharedKeys = append(sharedKeys, rec)
+		}
+	}
 	return &Client{
-		timeout:      timeout,
-		now:          now,
-		roots:        roots,
-		trustStoreID: options.TrustStoreID,
-		rootCerts:    rootCerts,
-		anchorBySHA:  anchorBySHA,
+		timeout:         timeout,
+		now:             now,
+		roots:           roots,
+		trustStoreID:    options.TrustStoreID,
+		rootCerts:       rootCerts,
+		anchorBySHA:     anchorBySHA,
+		knownSharedKeys: sharedKeys,
 	}, nil
+}
+
+func validateSharedKeyRecord(rec SharedKeyRecord) error {
+	if !isValidTrustStoreID(rec.RecordID) {
+		return fmt.Errorf("invalid known shared-key record_id")
+	}
+	if len(rec.Source) == 0 || len(rec.Source) > maxSourceLen || !utf8.ValidString(rec.Source) {
+		return fmt.Errorf("invalid known shared-key source for %q", rec.RecordID)
+	}
+	for _, r := range rec.Source {
+		if r < 32 || r == 127 {
+			return fmt.Errorf("invalid control character in known shared-key source for %q", rec.RecordID)
+		}
+	}
+	if !isValidTrustStoreID(rec.ListRevision) {
+		return fmt.Errorf("invalid known shared-key list_revision for %q", rec.RecordID)
+	}
+	hasCert := rec.CertSHA256 != ""
+	hasSPKI := rec.SPKISHA256 != ""
+	if !hasCert && !hasSPKI {
+		return fmt.Errorf("known shared-key record %q requires CertSHA256 or SPKISHA256", rec.RecordID)
+	}
+	if hasCert && !isHex64(rec.CertSHA256) {
+		return fmt.Errorf("known shared-key record %q has invalid CertSHA256", rec.RecordID)
+	}
+	if hasSPKI && !isHex64(rec.SPKISHA256) {
+		return fmt.Errorf("known shared-key record %q has invalid SPKISHA256", rec.RecordID)
+	}
+	return nil
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 // Function implements scribe.Function with default finite options.
@@ -136,11 +215,12 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 }
 
 type callOptions struct {
-	sni             string
-	expectedName    string
-	trustStoreID    string
-	trustStoreMode  string
-	trustAnchorsPEM string
+	sni                    string
+	expectedName           string
+	trustStoreID           string
+	trustStoreMode         string
+	trustAnchorsPEM        string
+	knownSharedKeyRecordID string
 }
 
 // Function performs one ordinary TLS handshake against the task's TCP endpoint,
@@ -209,7 +289,7 @@ func (c *Client) Function(ctx context.Context, target scribe.Target, args []any)
 		return nil, fmt.Errorf("peer presented no certificates")
 	}
 
-	return evaluateChainState(state, observedAt, sni, expectedName, expectedNameType, trustCfg), nil
+	return evaluateChainState(state, observedAt, sni, expectedName, expectedNameType, trustCfg, c.knownSharedKeys, opts.knownSharedKeyRecordID), nil
 }
 
 func parseCallOptions(args []any) (callOptions, error) {
@@ -256,6 +336,12 @@ func parseCallOptions(args []any) (callOptions, error) {
 				return opts, fmt.Errorf("trust_anchors_pem must be a nonempty string up to 64 KiB")
 			}
 			opts.trustAnchorsPEM = s
+		case "known_shared_key_record_id":
+			s, ok := v.(string)
+			if !ok || !isValidTrustStoreID(s) {
+				return opts, fmt.Errorf("invalid known_shared_key_record_id option")
+			}
+			opts.knownSharedKeyRecordID = s
 		default:
 			return opts, fmt.Errorf("unsupported %s option %q", Name, k)
 		}
@@ -419,7 +505,7 @@ func (c *Client) loadTrustStore(opts callOptions) (trustStoreConfig, error) {
 	}, nil
 }
 
-func evaluateChainState(state tls.ConnectionState, observedAt time.Time, sni, expectedName, expectedNameType string, trustCfg trustStoreConfig) map[string]any {
+func evaluateChainState(state tls.ConnectionState, observedAt time.Time, sni, expectedName, expectedNameType string, trustCfg trustStoreConfig, knownSharedKeys []SharedKeyRecord, knownSharedKeyRecordID string) map[string]any {
 	totalLen := len(state.PeerCertificates)
 	truncated := totalLen > maxChainCerts
 	certs := state.PeerCertificates
@@ -438,6 +524,7 @@ func evaluateChainState(state tls.ConnectionState, observedAt time.Time, sni, ex
 
 	issuer := findLeafIssuer(leaf, certs, verifiedChains, trustCfg)
 	ocspInfo := evaluateOCSP(leaf, issuer, state.OCSPResponse, observedAt)
+	sharedKeyInfo := evaluateKnownSharedKey(leaf, knownSharedKeys, knownSharedKeyRecordID)
 
 	certRecords := make([]any, len(certs))
 	for i, cert := range certs {
@@ -467,10 +554,11 @@ func evaluateChainState(state tls.ConnectionState, observedAt time.Time, sni, ex
 			"verified_anchor_spki_sha256": trustInfo.verifiedAnchorSPKISHA256,
 			"verified_chain_positions":    trustInfo.verifiedPositions,
 		},
-		"name_check":  nameInfo,
-		"chain_order": orderInfo,
-		"extra_certs": extraInfo,
-		"constraints": constraintsInfo,
+		"name_check":       nameInfo,
+		"chain_order":      orderInfo,
+		"extra_certs":      extraInfo,
+		"constraints":      constraintsInfo,
+		"known_shared_key": sharedKeyInfo,
 		"ocsp": map[string]any{
 			"must_staple_required": ocspInfo.MustStapleRequired,
 			"staple_present":       ocspInfo.StaplePresent,
@@ -481,6 +569,76 @@ func evaluateChainState(state tls.ConnectionState, observedAt time.Time, sni, ex
 		},
 		"certificates": certRecords,
 	}
+}
+
+// evaluateKnownSharedKey matches ONLY the presented leaf certificate/SPKI
+// against host-owned trusted vendor-confirmed records. Non-leaf chain members
+// are never treated as the endpoint's own private key.
+func evaluateKnownSharedKey(leaf *x509.Certificate, records []SharedKeyRecord, recordID string) map[string]any {
+	res := map[string]any{
+		"evaluated":         false,
+		"matched":           false,
+		"status":            "no_trusted_records",
+		"record_id":         "",
+		"provenance_source": "",
+		"list_revision":     "",
+		"matched_digest":    "",
+		"match_target":      "",
+	}
+	if leaf == nil || len(records) == 0 {
+		return res
+	}
+	leafCertSHA := sha256Hex(leaf.Raw)
+	leafSPKISHA := sha256Hex(leaf.RawSubjectPublicKeyInfo)
+
+	matchRecord := func(rec SharedKeyRecord) (string, string, bool) {
+		if rec.CertSHA256 != "" && rec.CertSHA256 == leafCertSHA {
+			return leafCertSHA, "leaf_cert_sha256", true
+		}
+		if rec.SPKISHA256 != "" && rec.SPKISHA256 == leafSPKISHA {
+			return leafSPKISHA, "leaf_spki_sha256", true
+		}
+		return "", "", false
+	}
+
+	if recordID != "" {
+		for _, rec := range records {
+			if rec.RecordID != recordID {
+				continue
+			}
+			res["evaluated"] = true
+			res["record_id"] = rec.RecordID
+			res["list_revision"] = rec.ListRevision
+			if digest, target, ok := matchRecord(rec); ok {
+				res["matched"] = true
+				res["status"] = "matched"
+				res["provenance_source"] = rec.Source
+				res["matched_digest"] = digest
+				res["match_target"] = target
+			} else {
+				res["status"] = "not_matched"
+			}
+			return res
+		}
+		res["status"] = "record_not_found"
+		return res
+	}
+
+	res["evaluated"] = true
+	res["status"] = "not_matched"
+	for _, rec := range records {
+		if digest, target, ok := matchRecord(rec); ok {
+			res["matched"] = true
+			res["status"] = "matched"
+			res["record_id"] = rec.RecordID
+			res["provenance_source"] = rec.Source
+			res["list_revision"] = rec.ListRevision
+			res["matched_digest"] = digest
+			res["match_target"] = target
+			return res
+		}
+	}
+	return res
 }
 
 type trustEvalResult struct {
