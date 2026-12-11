@@ -104,3 +104,35 @@ func BenchmarkLuaEngineMatrix(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkTypedFindings measures the full native invocation, including the
+// fresh VM, table conversion, finding validation and encoded output budget.
+func BenchmarkTypedFindings(b *testing.B) {
+	const source = `
+return {api_version=1, action=function(target, args)
+  local findings = {}
+  for i=1,args.count do
+    findings[i] = {id="fixture-" .. i, title="Retention below policy", severity="low",
+      references={"https://example.invalid/policy", "https://example.invalid/retention"},
+      metadata={schema_version=1, expired=true, days=i, policy={minimum=30}}}
+  end
+  return {verdict="unknown", data={checked=true, port=target.port}, findings=findings}
+end}`
+	for _, count := range []int{0, 1, 16} {
+		b.Run(fmt.Sprintf("findings=%d", count), func(b *testing.B) {
+			r, err := NewNative(Options{})
+			if err != nil {
+				b.Fatal(err)
+			}
+			input := task(scribe.Sirius, source)
+			input.Script.Args = map[string]any{"count": count}
+			b.ReportAllocs()
+			for b.Loop() {
+				out, err := r.Execute(context.Background(), input)
+				if err != nil || len(out.Findings) != count {
+					b.Fatalf("findings=%d err=%v", len(out.Findings), err)
+				}
+			}
+		})
+	}
+}

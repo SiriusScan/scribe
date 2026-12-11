@@ -62,6 +62,11 @@ func (pb *patternBuilder) back() {
 }
 
 func (pb *patternBuilder) emit(item patternItem) {
+	// A remaining pattern byte can emit at most one item. Reserve a small
+	// prefix on the first emission to avoid growing short literal sequences.
+	if pb.items == nil {
+		pb.items = make([]patternItem, 0, min(16, 1+len(pb.ptn)-pb.i))
+	}
 	pb.items = append(pb.items, item)
 }
 
