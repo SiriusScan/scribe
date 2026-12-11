@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SiriusScan/scribe"
 )
@@ -301,6 +303,102 @@ func TestCLIRegistersBodyMethodsForTheKnownEndpoint(t *testing.T) {
 			}
 			if requests.Load() != 1 || receivedHost.Load() != net.JoinHostPort("virtual.internal", port) {
 				t.Fatalf("requests=%d host=%v", requests.Load(), receivedHost.Load())
+			}
+		})
+	}
+}
+
+func TestCLIHexExchange(t *testing.T) {
+	if os.Getenv("SCRIBE_CLI_HEX_CHILD") == "1" {
+		for i, arg := range os.Args {
+			if arg == "--" {
+				os.Args = append(os.Args[:1], os.Args[i+1:]...)
+				main()
+			}
+		}
+		t.Fatal("missing CLI arguments")
+	}
+	for _, protocol := range []string{"tcp", "udp"} {
+		t.Run(protocol, func(t *testing.T) {
+			const request = "\x00\x80\x82\xff"
+			const reply = "\xff\x82\x80\x00"
+			done := make(chan error, 1)
+			var addr net.Addr
+			framing := "nil"
+			if protocol == "tcp" {
+				listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer listener.Close()
+				listener.SetDeadline(time.Now().Add(5 * time.Second))
+				addr, framing = listener.Addr(), "4"
+				go func() {
+					conn, err := listener.AcceptTCP()
+					if err != nil {
+						done <- err
+						return
+					}
+					defer conn.Close()
+					conn.SetDeadline(time.Now().Add(5 * time.Second))
+					got := make([]byte, len(request))
+					if _, err := io.ReadFull(conn, got); err != nil || string(got) != request {
+						done <- fmt.Errorf("TCP request %x: %v", got, err)
+						return
+					}
+					_, err = io.WriteString(conn, reply)
+					done <- err
+				}()
+			} else {
+				conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				conn.SetDeadline(time.Now().Add(5 * time.Second))
+				addr = conn.LocalAddr()
+				go func() {
+					got := make([]byte, len(request)+1)
+					n, peer, err := conn.ReadFrom(got)
+					if err != nil || string(got[:n]) != request {
+						done <- fmt.Errorf("UDP request %x: %v", got[:n], err)
+						return
+					}
+					_, err = conn.WriteTo([]byte(reply), peer)
+					done <- err
+				}()
+			}
+			path := scriptFile(t, fmt.Sprintf(`return {api_version = 1, action = function()
+  local r = sirius.call("%s.exchange", "008082FF", %s, {encoding = "hex"})
+  assert(r.data == nil)
+  return {verdict = "unknown", data = r}
+end}`, protocol, framing))
+			ip, port, err := net.SplitHostPort(addr.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCLIHexExchange$", "--",
+				"--script", path, "--dialect", "sirius", "--host", "fixture.internal",
+				"--ip", ip, "--port", port, "--protocol", protocol)
+			cmd.Env = append(os.Environ(), "SCRIBE_CLI_HEX_CHILD=1")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			stdout, err := cmd.Output()
+			if err != nil || stderr.Len() != 0 {
+				t.Fatalf("CLI exit=%v stderr=%q stdout=%q", err, stderr.String(), stdout)
+			}
+			var result scribe.Result
+			if err := json.Unmarshal(stdout, &result); err != nil {
+				t.Fatalf("CLI JSONL: %v: %q", err, stdout)
+			}
+			data, ok := result.Output.Data.(map[string]any)
+			if result.Status != scribe.Completed || result.Verdict != scribe.Unknown || !ok || data["data_hex"] != "ff828000" {
+				t.Fatalf("result=%+v", result)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

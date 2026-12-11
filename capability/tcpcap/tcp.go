@@ -6,12 +6,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"fmt"
-	"github.com/SiriusScan/scribe"
 	"io"
 	"net"
 	"strconv"
 	"time"
+
+	"github.com/SiriusScan/scribe"
+)
+
+const (
+	maxExchangeBytes = 64 << 10
+	maxBinaryBytes   = 448 << 10
 )
 
 // Function connects to the supplied endpoint, optionally sends one string, and
@@ -27,6 +34,8 @@ import (
 // The exchange has a five-second ceiling, tightened by the context deadline.
 // Returned data is text (empty on EOF); eof is a boolean. TLS version is a
 // numeric protocol identifier, certificate dates are RFC3339 strings.
+// A trailing {encoding = "hex"} option enables binary payloads, delimiters,
+// and data_hex replies. Each direction has a 448 KiB aggregate ceiling.
 // Target.TLS enables a verified TLS handshake and certificate metadata.
 func Function(ctx context.Context, target scribe.Target, args []any) (any, error) {
 	if ctx == nil {
@@ -38,27 +47,9 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 	if target.Protocol != "tcp" || target.Port == 0 {
 		return nil, fmt.Errorf("explicit TCP endpoint required")
 	}
-	steps := [][]any{args}
-	if len(args) == 1 {
-		if sequence, ok := args[0].([]any); ok {
-			if len(sequence) == 0 || len(sequence) > 16 {
-				return nil, fmt.Errorf("session requires 1..16 exchanges")
-			}
-			steps = nil
-			for _, item := range sequence {
-				pair, ok := item.([]any)
-				if !ok {
-					return nil, fmt.Errorf("session exchanges must be arrays")
-				}
-				steps = append(steps, pair)
-			}
-		}
-	}
-	// Validate every exchange before opening the connection.
-	for _, step := range steps {
-		if _, err := exchange(nil, step); err != nil {
-			return nil, err
-		}
+	steps, session, binary, err := parsePlan(args)
+	if err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -94,21 +85,27 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 		io.Writer
 	}{bufio.NewReaderSize(stream, 4096), stream}
 	replies := make([]any, 0, len(steps))
+	remaining := maxBinaryBytes
 	for _, step := range steps {
-		reply, e := exchange(buffered, step)
-		if e != nil {
-			return nil, e
+		ceiling := maxExchangeBytes
+		if binary {
+			ceiling = min(ceiling, remaining)
 		}
-		replies = append(replies, reply)
+		data, eof, err := step.run(buffered, ceiling, binary)
+		if err != nil {
+			return nil, err
+		}
+		if binary {
+			remaining -= len(data)
+		}
+		replies = append(replies, formatReply(data, eof, binary))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(args) == 1 {
-		if _, ok := args[0].([]any); ok {
-			result["replies"] = replies
-			return result, nil
-		}
+	if session {
+		result["replies"] = replies
+		return result, nil
 	}
 	for k, v := range replies[0].(map[string]any) {
 		result[k] = v
@@ -116,76 +113,187 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 	return result, nil
 }
 
-func exchange(stream io.ReadWriter, args []any) (any, error) {
-	payload := ""
-	readBytes := 0
-	writeOnly := false
-	delimiter := ""
+// parsePlan validates all steps before dialing.
+func parsePlan(args []any) ([]exchangeStep, bool, bool, error) {
+	var binary bool
+	if len(args) >= 2 {
+		if opts, ok := args[len(args)-1].(map[string]any); ok {
+			_, session := args[0].([]any)
+			if len(args) == 3 && !session || len(args) == 2 && session {
+				encoding, ok := opts["encoding"].(string)
+				if len(opts) != 1 || !ok || encoding != "hex" {
+					return nil, false, false, fmt.Errorf("options must contain only encoding = \"hex\"")
+				}
+				binary = true
+				args = args[:len(args)-1]
+			}
+		}
+	}
+	raw := [][]any{args}
+	var session bool
+	if len(args) == 1 {
+		if sequence, ok := args[0].([]any); ok {
+			session = true
+			if len(sequence) == 0 || len(sequence) > 16 {
+				return nil, false, false, fmt.Errorf("session requires 1..16 exchanges")
+			}
+			raw = make([][]any, 0, len(sequence))
+			for _, item := range sequence {
+				pair, ok := item.([]any)
+				if !ok {
+					return nil, false, false, fmt.Errorf("session exchanges must be arrays")
+				}
+				raw = append(raw, pair)
+			}
+		}
+	}
+	steps := make([]exchangeStep, 0, len(raw))
+	outbound, exact := maxBinaryBytes, maxBinaryBytes
+	for _, args := range raw {
+		step, err := parseStep(args, binary, outbound)
+		if err != nil {
+			return nil, false, false, err
+		}
+		if binary {
+			outbound -= len(step.payload) + len(step.delimiter)
+			exact -= max(0, step.readBytes)
+			if exact < 0 {
+				return nil, false, false, fmt.Errorf("declared replies exceed 448 KiB")
+			}
+		}
+		steps = append(steps, step)
+	}
+	return steps, session, binary, nil
+}
+
+type exchangeStep struct {
+	payload   string
+	readBytes int
+	writeOnly bool
+	delimiter string
+}
+
+func parseStep(args []any, binary bool, outbound int) (exchangeStep, error) {
+	var step exchangeStep
 	if len(args) > 2 {
-		return nil, fmt.Errorf("tcp.exchange accepts a payload and optional byte count")
+		return step, fmt.Errorf("tcp.exchange accepts a payload and optional byte count")
+	}
+	if binary && len(args) == 0 {
+		return step, fmt.Errorf("binary exchange requires a hex payload")
 	}
 	if len(args) >= 1 {
 		var ok bool
-		payload, ok = args[0].(string)
+		step.payload, ok = args[0].(string)
 		if !ok {
-			return nil, fmt.Errorf("payload must be a string")
+			return step, fmt.Errorf("payload must be a string")
+		}
+		if binary {
+			var err error
+			step.payload, err = decodeHex(step.payload, maxExchangeBytes, outbound)
+			if err != nil {
+				return step, fmt.Errorf("payload: %w", err)
+			}
 		}
 	}
-	if len(args) == 2 {
+	if len(args) == 2 && !(binary && args[1] == nil) {
 		switch v := args[1].(type) {
 		case int64:
-			if v < -1 || v > 65536 {
-				return nil, fmt.Errorf("read byte count must be an integer from -1 to 65536")
+			if v < -1 || v > maxExchangeBytes {
+				return step, fmt.Errorf("read byte count must be an integer from -1 to 65536")
 			}
-			readBytes = int(v)
-			writeOnly = v == 0
+			step.readBytes = int(v)
+			step.writeOnly = v == 0
 		case string:
-			if len(v) == 0 || len(v) > 256 {
-				return nil, fmt.Errorf("read delimiter must contain 1 to 256 bytes")
+			step.delimiter = v
+			if binary {
+				var err error
+				step.delimiter, err = decodeHex(v, 256, outbound-len(step.payload))
+				if err != nil {
+					return step, fmt.Errorf("read delimiter: %w", err)
+				}
 			}
-			delimiter = v
+			if len(step.delimiter) == 0 || len(step.delimiter) > 256 {
+				return step, fmt.Errorf("read delimiter must contain 1 to 256 bytes")
+			}
 		default:
-			return nil, fmt.Errorf("read selector must be an integer byte count or string delimiter")
+			return step, fmt.Errorf("read selector must be an integer byte count or string delimiter")
 		}
 	}
-	if len(payload) > 65536 {
-		return nil, fmt.Errorf("payload exceeds 64 KiB")
+	if len(step.payload) > maxExchangeBytes {
+		return step, fmt.Errorf("payload exceeds 64 KiB")
 	}
-	if stream == nil {
-		return nil, nil
+	return step, nil
+}
+
+func decodeHex(value string, limit, remaining int) (string, error) {
+	if len(value) > 2*limit {
+		return "", fmt.Errorf("hex value exceeds %d decoded bytes", limit)
 	}
-	result := map[string]any{}
-	var err error
-	for len(payload) > 0 {
-		n, e := io.WriteString(stream, payload)
-		if e != nil {
-			return nil, e
+	if len(value) > 2*remaining {
+		return "", fmt.Errorf("outbound bytes exceed 448 KiB")
+	}
+	data, err := hex.DecodeString(value)
+	return string(data), err
+}
+
+func exchange(stream io.ReadWriter, args []any) (any, error) {
+	step, err := parseStep(args, false, 0)
+	if err != nil || stream == nil {
+		return nil, err
+	}
+	data, eof, err := step.run(stream, maxExchangeBytes, false)
+	if err != nil {
+		return nil, err
+	}
+	return formatReply(data, eof, false), nil
+}
+
+func formatReply(data []byte, eof, binary bool) map[string]any {
+	if binary {
+		return map[string]any{"data_hex": hex.EncodeToString(data), "eof": eof}
+	}
+	return map[string]any{"data": string(data), "eof": eof}
+}
+
+func (step exchangeStep) run(stream io.ReadWriter, ceiling int, binary bool) ([]byte, bool, error) {
+	if step.readBytes > ceiling {
+		return nil, false, fmt.Errorf("exact reply exceeds remaining binary reply budget")
+	}
+	for payload := step.payload; len(payload) > 0; {
+		n, err := io.WriteString(stream, payload)
+		if err != nil {
+			return nil, false, err
 		}
 		if n == 0 {
-			return nil, io.ErrShortWrite
+			return nil, false, io.ErrShortWrite
 		}
 		payload = payload[n:]
 	}
-	if writeOnly {
-		return map[string]any{"data": "", "eof": false}, nil
+	if step.writeOnly {
+		return nil, false, nil
 	}
-	if readBytes == -1 {
-		data, e := io.ReadAll(io.LimitReader(stream, 65537))
-		if e != nil {
-			return nil, e
+	if step.readBytes == -1 {
+		data, err := io.ReadAll(io.LimitReader(stream, int64(ceiling)+1))
+		if err != nil {
+			return nil, false, err
 		}
-		if len(data) > 65536 {
-			return nil, fmt.Errorf("reply exceeds 64 KiB")
+		if len(data) > ceiling {
+			return nil, false, replyOverflow(ceiling)
 		}
-		return map[string]any{"data": string(data), "eof": true}, nil
+		return data, true, nil
 	}
-	bufferSize := 65536
-	if readBytes > 0 {
-		bufferSize = readBytes
+	bufferSize := ceiling
+	switch {
+	case step.readBytes > 0:
+		bufferSize = step.readBytes
+	case binary && step.delimiter == "":
+		// Detect overflow within the default single read.
+		bufferSize++
 	}
 	buffer := make([]byte, bufferSize)
 	var n int
-	if delimiter != "" {
+	var err error
+	if step.delimiter != "" {
 		// Read only through the delimiter, without consuming subsequent frames.
 		for n < len(buffer) {
 			var count int
@@ -194,22 +302,34 @@ func exchange(stream io.ReadWriter, args []any) (any, error) {
 			if err != nil {
 				break
 			}
-			if bytes.HasSuffix(buffer[:n], []byte(delimiter)) {
+			if bytes.HasSuffix(buffer[:n], []byte(step.delimiter)) {
 				break
 			}
 		}
-		if err == nil && !bytes.HasSuffix(buffer[:n], []byte(delimiter)) {
-			err = fmt.Errorf("reply delimiter absent within 64 KiB")
+		if err == nil && !bytes.HasSuffix(buffer[:n], []byte(step.delimiter)) {
+			if ceiling == maxExchangeBytes {
+				err = fmt.Errorf("reply delimiter absent within 64 KiB")
+			} else {
+				err = fmt.Errorf("reply delimiter absent within %d bytes", ceiling)
+			}
 		}
-	} else if readBytes > 0 {
-		n, err = io.ReadFull(stream, buffer[:readBytes])
+	} else if step.readBytes > 0 {
+		n, err = io.ReadFull(stream, buffer)
 	} else {
 		n, err = stream.Read(buffer)
 	}
-	if err != nil && (readBytes > 0 || delimiter != "" || err != io.EOF) {
-		return nil, err
+	if err != nil && (step.readBytes > 0 || step.delimiter != "" || err != io.EOF) {
+		return nil, false, err
 	}
-	result["data"] = string(buffer[:n])
-	result["eof"] = err == io.EOF
-	return result, nil
+	if n > ceiling {
+		return nil, false, replyOverflow(ceiling)
+	}
+	return buffer[:n], err == io.EOF, nil
+}
+
+func replyOverflow(ceiling int) error {
+	if ceiling == maxExchangeBytes {
+		return fmt.Errorf("reply exceeds 64 KiB")
+	}
+	return fmt.Errorf("reply exceeds %d bytes", ceiling)
 }
