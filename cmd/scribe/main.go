@@ -20,6 +20,7 @@ import (
 
 	"github.com/SiriusScan/scribe"
 	"github.com/SiriusScan/scribe/adapter/pingpp"
+	"github.com/SiriusScan/scribe/capability/amqpcap"
 	"github.com/SiriusScan/scribe/capability/httpcap"
 	"github.com/SiriusScan/scribe/capability/mailcap"
 	"github.com/SiriusScan/scribe/capability/smbcap"
@@ -514,6 +515,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 	options := lua54.Options{
 		Limits: lua54.Limits{CPU: *cpu, Memory: *memory, Timeout: *timeout},
 		Functions: map[string]scribe.Function{
+			"amqp.negotiate":        amqpcap.Function,
 			"http.get":              httpClient.Function,
 			"http.head":             httpClient.HeadFunction,
 			"http.patch":            httpClient.PatchFunction,
