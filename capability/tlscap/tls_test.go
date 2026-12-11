@@ -1,0 +1,627 @@
+package tlscap
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha1" //nolint:gosec // test RFC 6960 SHA-1 CertID
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/pem"
+	"math/big"
+	"net"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/SiriusScan/scribe"
+)
+
+type testPKI struct {
+	rootCert *x509.Certificate
+	rootKey  *ecdsa.PrivateKey
+	rootPEM  string
+	intCert  *x509.Certificate
+	intKey   *ecdsa.PrivateKey
+}
+
+func newTestPKI(t *testing.T, now time.Time) *testPKI {
+	t.Helper()
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "Fixture Root CA", Organization: []string{"Sirius Test"}},
+		NotBefore:             now.Add(-48 * time.Hour),
+		NotAfter:              now.Add(365 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTmpl, rootTmpl, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootCert, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	intKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		Subject:               pkix.Name{CommonName: "Fixture Issuing CA", Organization: []string{"Sirius Test"}},
+		NotBefore:             now.Add(-24 * time.Hour),
+		NotAfter:              now.Add(180 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
+	}
+	intDER, err := x509.CreateCertificate(rand.Reader, intTmpl, rootCert, &intKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intCert, err := x509.ParseCertificate(intDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER}))
+	return &testPKI{rootCert: rootCert, rootKey: rootKey, rootPEM: rootPEM, intCert: intCert, intKey: intKey}
+}
+
+func startTLSServer(t *testing.T, cfg *tls.Config) (string, uint16, *atomic.Int32) {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conns atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			conns.Add(1)
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+				if tc, ok := c.(*tls.Conn); ok {
+					_ = tc.Handshake()
+				}
+			}(conn)
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+	host, portText, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return host, uint16(port), &conns
+}
+
+func makeSignedOCSPStaple(t *testing.T, leaf, issuer *x509.Certificate, signerKey crypto.Signer, responderCert *x509.Certificate, status int, thisUpdate, nextUpdate, revTime time.Time) []byte {
+	t.Helper()
+	issuerKeyBytes, ok := extractSPKIBitString(issuer.RawSubjectPublicKeyInfo)
+	if !ok {
+		t.Fatal("extract issuer SPKI")
+	}
+	nameHash := sha1.Sum(issuer.RawSubject)
+	keyHash := sha1.Sum(issuerKeyBytes)
+
+	var certStatus asn1.RawValue
+	switch status {
+	case 0:
+		certStatus = asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: false, Bytes: nil}
+	case 1:
+		revDER, err := asn1.Marshal(asn1RevokedInfo{RevocationTime: revTime.UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Unwrap outer SEQUENCE to get inner bytes for IMPLICIT [1] constructed.
+		var raw asn1.RawValue
+		if _, err := asn1.Unmarshal(revDER, &raw); err != nil {
+			t.Fatal(err)
+		}
+		certStatus = asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 1, IsCompound: true, Bytes: raw.Bytes}
+	case 2:
+		certStatus = asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 2, IsCompound: false, Bytes: nil}
+	}
+
+	signer := issuer
+	if responderCert != nil {
+		signer = responderCert
+	}
+	// ResponderID [1] EXPLICIT Name
+	respID := asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 1, IsCompound: true, Bytes: signer.RawSubject}
+	tbsStruct := asn1ResponseData{
+		Version:     0,
+		ResponderID: respID,
+		ProducedAt:  thisUpdate.UTC(),
+		Responses: []asn1SingleResp{
+			{
+				CertID: asn1CertID{
+					HashAlgorithm:  pkix.AlgorithmIdentifier{Algorithm: oidHashSHA1},
+					IssuerNameHash: nameHash[:],
+					IssuerKeyHash:  keyHash[:],
+					SerialNumber:   leaf.SerialNumber,
+				},
+				CertStatus: certStatus,
+				ThisUpdate: thisUpdate.UTC(),
+				NextUpdate: nextUpdate.UTC(),
+			},
+		},
+	}
+	tbsBytes, err := asn1.Marshal(tbsStruct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(tbsBytes)
+	sig, err := signerKey.Sign(rand.Reader, digest[:], crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var certs []asn1.RawValue
+	if responderCert != nil {
+		certs = []asn1.RawValue{{FullBytes: responderCert.Raw}}
+	}
+	basic := asn1BasicOCSPResponse{
+		TBSResponseData:    asn1.RawValue{FullBytes: tbsBytes},
+		SignatureAlgorithm: pkix.AlgorithmIdentifier{Algorithm: oidSigECDSAWithSHA256},
+		Signature:          asn1.BitString{Bytes: sig, BitLength: len(sig) * 8},
+		Certs:              certs,
+	}
+	basicDER, err := asn1.Marshal(basic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := asn1OCSPResponse{
+		Status: 0,
+		Response: asn1OCSPResponseBytes{
+			ResponseType: oidOCSPBasicResponse,
+			Response:     basicDER,
+		},
+	}
+	out, err := asn1.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestValidTrustedChainAndSNI(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	pki := newTestPKI(t, now)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(100),
+		Subject:      pkix.Name{CommonName: "service.example.test"},
+		DNSNames:     []string{"service.example.test"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(30 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, pki.intCert, &leafKey.PublicKey, pki.intKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var gotSNI string
+	ip, port, conns := startTLSServer(t, &tls.Config{
+		GetConfigForClient: func(chi *tls.ClientHelloInfo) (*tls.Config, error) {
+			gotSNI = chi.ServerName
+			return nil, nil
+		},
+		Certificates: []tls.Certificate{{
+			Certificate: [][]byte{leafDER, pki.intCert.Raw},
+			PrivateKey:  leafKey,
+		}},
+	})
+
+	client, err := New(Options{Timeout: 2 * time.Second, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := scribe.Target{Host: "service.example.test", IP: ip, Port: port, Protocol: "tcp", State: "open", TLS: true}
+	raw, err := client.Function(context.Background(), target, []any{map[string]any{
+		"trust_store_id":    "fixture-ca-v1",
+		"trust_store_mode":  "custom",
+		"trust_anchors_pem": pki.rootPEM,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conns.Load() != 1 {
+		t.Fatalf("connections = %d, want 1", conns.Load())
+	}
+	if gotSNI != "service.example.test" {
+		t.Fatalf("SNI = %q, want service.example.test", gotSNI)
+	}
+	res := raw.(map[string]any)
+	if res["observation_complete"] != true || res["observed_at_unix"] != now.Unix() || res["chain_length"] != int64(2) {
+		t.Fatalf("unexpected top-level facts: %#v", res)
+	}
+	trust := res["trust"].(map[string]any)
+	if trust["store_id"] != "fixture-ca-v1" || trust["store_available"] != true || trust["verified"] != true || trust["path_trusted"] != true {
+		t.Fatalf("unexpected trust: %#v", trust)
+	}
+	nameCheck := res["name_check"].(map[string]any)
+	if nameCheck["evaluated"] != true || nameCheck["matched"] != true {
+		t.Fatalf("unexpected name_check: %#v", nameCheck)
+	}
+	order := res["chain_order"].(map[string]any)
+	if order["ordered"] != true {
+		t.Fatalf("unexpected chain_order: %#v", order)
+	}
+	extra := res["extra_certs"].(map[string]any)
+	if extra["evaluated"] != true || extra["has_extra"] != false {
+		t.Fatalf("unexpected extra_certs: %#v", extra)
+	}
+	constraints := res["constraints"].(map[string]any)
+	if constraints["violated"] != false {
+		t.Fatalf("unexpected constraints: %#v", constraints)
+	}
+}
+
+func TestExpiredSelfSignedSmallRSASHA1EmbeddedNULWrongEKU(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	pki := newTestPKI(t, now)
+
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber:       big.NewInt(200),
+		Subject:            pkix.Name{CommonName: "safe.example\x00.evil.test"},
+		DNSNames:           []string{"other.example.test"},
+		NotBefore:          now.Add(-48 * time.Hour),
+		NotAfter:           now.Add(-time.Hour),
+		KeyUsage:           x509.KeyUsageCRLSign, // incompatible with TLS server
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		SignatureAlgorithm: x509.SHA1WithRSA,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, leafTmpl, &rsaKey.PublicKey, rsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ip, port, _ := startTLSServer(t, &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{leafDER}, PrivateKey: rsaKey}},
+	})
+	client, _ := New(Options{Timeout: 2 * time.Second, Now: func() time.Time { return now }})
+	target := scribe.Target{Host: "intended.example.test", IP: ip, Port: port, Protocol: "tcp", State: "open", TLS: true}
+	raw, err := client.Function(context.Background(), target, []any{map[string]any{
+		"trust_store_id":    "fixture-ca-v1",
+		"trust_store_mode":  "custom",
+		"trust_anchors_pem": pki.rootPEM,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := raw.(map[string]any)
+	certs := res["certificates"].([]any)
+	leaf := certs[0].(map[string]any)
+	if leaf["key_algorithm"] != "RSA" || leaf["key_bits"] != int64(1024) {
+		t.Fatalf("RSA key facts = %#v", leaf)
+	}
+	if leaf["weak_signature_hash"] != "sha1" {
+		t.Fatalf("weak_signature_hash = %v, want sha1", leaf["weak_signature_hash"])
+	}
+	if leaf["self_signed"] != true || leaf["is_trust_anchor"] != false {
+		t.Fatalf("self_signed facts = %#v", leaf)
+	}
+	if leaf["embedded_nul_in_cn"] != true {
+		t.Fatal("expected embedded_nul_in_cn=true")
+	}
+	if leaf["has_eku"] != true || leaf["eku_allows_server_auth"] != false {
+		t.Fatalf("EKU facts = %#v", leaf)
+	}
+	trust := res["trust"].(map[string]any)
+	if trust["path_trusted"] != false || trust["untrusted_reason"] != "self_signed_untrusted" {
+		t.Fatalf("trust = %#v", trust)
+	}
+	nameCheck := res["name_check"].(map[string]any)
+	if nameCheck["evaluated"] != true || nameCheck["matched"] != false {
+		t.Fatalf("name_check = %#v", nameCheck)
+	}
+	constraints := res["constraints"].(map[string]any)
+	if constraints["violated"] != true {
+		t.Fatalf("constraints = %#v", constraints)
+	}
+}
+
+func TestOCSPStaplingAndMustStaple(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	pki := newTestPKI(t, now)
+	mustStapleDER, err := asn1.Marshal([]int{5})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(300),
+		Subject:      pkix.Name{CommonName: "staple.example.test"},
+		DNSNames:     []string{"staple.example.test"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		ExtraExtensions: []pkix.Extension{{
+			Id:    oidExtTLSFeature,
+			Value: mustStapleDER,
+		}},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, pki.intCert, &leafKey.PublicKey, pki.intKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafCert, _ := x509.ParseCertificate(leafDER)
+
+	// Delegated OCSP responder cert signed by intCert.
+	respKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	respTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(301),
+		Subject:      pkix.Name{CommonName: "Fixture OCSP Responder"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageOCSPSigning},
+	}
+	respDER, err := x509.CreateCertificate(rand.Reader, respTmpl, pki.intCert, &respKey.PublicKey, pki.intKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respCert, _ := x509.ParseCertificate(respDER)
+
+	revTime := now.Add(-10 * time.Minute)
+	goodStaple := makeSignedOCSPStaple(t, leafCert, pki.intCert, pki.intKey, nil, 0, now.Add(-time.Minute), now.Add(time.Hour), time.Time{})
+	revokedStaple := makeSignedOCSPStaple(t, leafCert, pki.intCert, respKey, respCert, 1, now.Add(-time.Minute), now.Add(time.Hour), revTime)
+	staleStaple := makeSignedOCSPStaple(t, leafCert, pki.intCert, pki.intKey, nil, 0, now.Add(-2*time.Hour), now.Add(-time.Minute), time.Time{})
+	forgedKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	forgedStaple := makeSignedOCSPStaple(t, leafCert, pki.intCert, forgedKey, nil, 1, now.Add(-time.Minute), now.Add(time.Hour), revTime)
+
+	cases := []struct {
+		name           string
+		staple         []byte
+		wantPresent    bool
+		wantVerified   bool
+		wantFresh      bool
+		wantStatus     string
+		wantRevUnixSet bool
+	}{
+		{"missing_staple", nil, false, false, false, "none", false},
+		{"good_staple", goodStaple, true, true, true, "good", false},
+		{"revoked_delegated_staple", revokedStaple, true, true, true, "revoked", true},
+		{"stale_staple", staleStaple, true, false, false, "stale", false},
+		{"forged_staple", forgedStaple, true, false, false, "unverified", false},
+	}
+
+	client, _ := New(Options{Timeout: 2 * time.Second, Now: func() time.Time { return now }})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ip, port, _ := startTLSServer(t, &tls.Config{
+				Certificates: []tls.Certificate{{
+					Certificate: [][]byte{leafDER, pki.intCert.Raw},
+					PrivateKey:  leafKey,
+					OCSPStaple:  tc.staple,
+				}},
+			})
+			target := scribe.Target{Host: "staple.example.test", IP: ip, Port: port, Protocol: "tcp", State: "open", TLS: true}
+			raw, err := client.Function(context.Background(), target, []any{map[string]any{
+				"trust_store_mode":  "custom",
+				"trust_anchors_pem": pki.rootPEM,
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ocsp := raw.(map[string]any)["ocsp"].(map[string]any)
+			if ocsp["must_staple_required"] != true ||
+				ocsp["staple_present"] != tc.wantPresent ||
+				ocsp["staple_verified"] != tc.wantVerified ||
+				ocsp["staple_fresh"] != tc.wantFresh ||
+				ocsp["staple_status"] != tc.wantStatus {
+				t.Fatalf("ocsp = %#v", ocsp)
+			}
+			if tc.wantRevUnixSet && ocsp["revocation_time_unix"] != revTime.Unix() {
+				t.Fatalf("revocation_time_unix = %v, want %d", ocsp["revocation_time_unix"], revTime.Unix())
+			}
+		})
+	}
+}
+
+func TestChainOrderAndExtraCertificates(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	pki := newTestPKI(t, now)
+	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(400),
+		Subject:      pkix.Name{CommonName: "order.example.test"},
+		DNSNames:     []string{"order.example.test"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, _ := x509.CreateCertificate(rand.Reader, leafTmpl, pki.intCert, &leafKey.PublicKey, pki.intKey)
+
+	extraKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	extraTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(401),
+		Subject:      pkix.Name{CommonName: "Unrelated Extra Cert"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+	}
+	extraDER, _ := x509.CreateCertificate(rand.Reader, extraTmpl, extraTmpl, &extraKey.PublicKey, extraKey)
+
+	// Send out of order: [leaf, extra, int]
+	ip, port, _ := startTLSServer(t, &tls.Config{
+		Certificates: []tls.Certificate{{
+			Certificate: [][]byte{leafDER, extraDER, pki.intCert.Raw},
+			PrivateKey:  leafKey,
+		}},
+	})
+	client, _ := New(Options{Timeout: 2 * time.Second, Now: func() time.Time { return now }})
+	target := scribe.Target{Host: "order.example.test", IP: ip, Port: port, Protocol: "tcp", State: "open", TLS: true}
+	raw, err := client.Function(context.Background(), target, []any{map[string]any{
+		"trust_store_mode":  "custom",
+		"trust_anchors_pem": pki.rootPEM,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := raw.(map[string]any)
+	order := res["chain_order"].(map[string]any)
+	if order["ordered"] != false || order["first_bad_position"] != int64(1) {
+		t.Fatalf("chain_order = %#v", order)
+	}
+	extra := res["extra_certs"].(map[string]any)
+	if extra["evaluated"] != true || extra["has_extra"] != true || extra["first_extra_position"] != int64(1) || extra["extra_count"] != int64(1) {
+		t.Fatalf("extra_certs = %#v", extra)
+	}
+}
+
+func TestROCAFingerprintExactSubgroups(t *testing.T) {
+	// Verify selected published crocs-muni/roca bitmasks (11 -> 1026, 17 -> 107286).
+	maskFor := func(p uint64) uint64 {
+		for _, test := range rocaTests {
+			if test.prime.Uint64() == p {
+				var mask uint64
+				for r, ok := range test.allowed {
+					if ok {
+						mask |= 1 << r
+					}
+				}
+				return mask
+			}
+		}
+		t.Fatalf("prime %d not found", p)
+		return 0
+	}
+	if got := maskFor(11); got != 1026 {
+		t.Fatalf("prime 11 mask = %d, want 1026", got)
+	}
+	if got := maskFor(17); got != 107286 {
+		t.Fatalf("prime 17 mask = %d, want 107286", got)
+	}
+
+	// Construct a synthetic 1024-bit ROCA-structured modulus N = (k*M' + 65537^a mod M') * (l*M' + 65537^b mod M').
+	mPrime := big.NewInt(2)
+	for _, p := range rocaPrimes {
+		mPrime.Mul(mPrime, new(big.Int).SetUint64(p))
+	}
+	e := big.NewInt(65537)
+	k := new(big.Int).Lsh(big.NewInt(7), 300)
+	l := new(big.Int).Lsh(big.NewInt(11), 300)
+	p := new(big.Int).Exp(e, big.NewInt(13), mPrime)
+	p.Add(p, new(big.Int).Mul(k, mPrime))
+	q := new(big.Int).Exp(e, big.NewInt(29), mPrime)
+	q.Add(q, new(big.Int).Mul(l, mPrime))
+	rocaMod := new(big.Int).Mul(p, q)
+	if !isROCAVulnerable(rocaMod) {
+		t.Fatal("expected ROCA-structured modulus to match fingerprint")
+	}
+
+	// Standard RSA key must not match ROCA fingerprint.
+	normalKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isROCAVulnerable(normalKey.N) {
+		t.Fatal("standard RSA key matched ROCA fingerprint")
+	}
+}
+
+func TestValidationRejectsUnsupportedAndForgedInputsBeforeDialing(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var conns atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conns.Add(1)
+			_ = c.Close()
+		}
+	}()
+	host, portText, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	target := scribe.Target{Host: host, IP: host, Port: uint16(port), Protocol: "tcp", State: "open"}
+	client, _ := New(Options{Timeout: time.Second})
+
+	badOptions := []map[string]any{
+		{"certificate": map[string]any{"not_after_unix": 1}},
+		{"observed_at_unix": 1700000000},
+		{"sni": "127.0.0.1"},
+		{"trust_store_mode": "invalid"},
+		{"trust_store_mode": "custom"},
+		{"trust_anchors_pem": "not-a-pem"},
+		{"trust_store_id": "bad id with spaces"},
+	}
+	for _, opt := range badOptions {
+		if _, err := client.Function(context.Background(), target, []any{opt}); err == nil {
+			t.Errorf("option %#v was accepted", opt)
+		}
+	}
+	if _, err := client.Function(context.Background(), scribe.Target{Host: host, IP: host, Port: uint16(port), Protocol: "udp"}, nil); err == nil {
+		t.Error("UDP target accepted")
+	}
+	if conns.Load() != 0 {
+		t.Fatalf("connections = %d, want 0", conns.Load())
+	}
+
+	// Plaintext server must fail handshake cleanly, never returning synthetic cert facts.
+	plainLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plainLn.Close()
+	go func() {
+		c, err := plainLn.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+	}()
+	pHost, pPortText, _ := net.SplitHostPort(plainLn.Addr().String())
+	pPort, _ := strconv.Atoi(pPortText)
+	_, err = client.Function(context.Background(), scribe.Target{Host: pHost, IP: pHost, Port: uint16(pPort), Protocol: "tcp"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "TLS handshake") {
+		t.Fatalf("expected TLS handshake error on plaintext server, got %v", err)
+	}
+}
