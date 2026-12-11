@@ -64,6 +64,15 @@ does not claim to run the entire upstream Lua test suite.
 5. The Lua pattern builder reserves up to 16 item slots on first emission,
    bounded by the remaining pattern bytes. Matching and quota accounting use
    the same emitted instructions.
+6. `string.find`, `match`, `gmatch` and `gsub` reuse compiled patterns within
+   one runtime (`lib/stringlib/patterncache.go`). At most 64 valid patterns of
+   at most 256 bytes are kept, with no eviction. Longer, invalid and further
+   patterns compile on every call, and their errors are unchanged. The cache
+   lives in `Runtime.LibState` and is never shared between runtimes. Each entry
+   charges its retained bytes to that runtime's memory quota once. Compiled
+   patterns are read-only, and CPU accounting is unchanged. A successful match
+   copies its captures, so a failed match no longer moves the matcher to the
+   heap.
 
 No parser, compiler, scheduler, quota implementation, or library behavior is
 otherwise changed. Upstream still uses unsafe representations elsewhere; removing
