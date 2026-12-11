@@ -278,17 +278,18 @@ func (e *Engine) run(ctx context.Context, next func(context.Context) (Task, bool
 					continue
 				}
 			}
-			globalNext = time.Now().Add(e.options.GlobalInterval)
+			// Worker startup can block the handoff. Start pacing once it returns.
+			work <- p
+			now = time.Now()
+			globalNext = now.Add(e.options.GlobalInterval)
 			modules[keyFor(p.task)]++
 			if e.options.ModuleInterval > 0 {
-				moduleNext[keyFor(p.task)] = time.Now().Add(e.options.ModuleInterval)
+				moduleNext[keyFor(p.task)] = now.Add(e.options.ModuleInterval)
 			}
 			p.host.active++
 			p.host.starts++
-			p.host.next = time.Now().Add(e.options.HostInterval)
+			p.host.next = now.Add(e.options.HostInterval)
 			active++
-			work <- p
-			now = time.Now()
 		}
 		if len(pending) == 0 && active == 0 {
 			continue

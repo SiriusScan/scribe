@@ -50,10 +50,11 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 	if target.IP != "" {
 		host = target.IP
 	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(host, strconv.Itoa(int(target.Port))))
+	socket, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(host, strconv.Itoa(int(target.Port))))
 	if err != nil {
 		return nil, err
 	}
+	conn := socket.(*net.UDPConn)
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -64,7 +65,8 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 	buffer := make([]byte, replyLimit+1)
 	results := make([]any, 0, len(payloads))
 	for _, payload := range payloads {
-		if n, err := conn.Write([]byte(payload)); err != nil {
+		// Message writes also send empty datagrams on Windows with Go 1.24.
+		if n, _, err := conn.WriteMsgUDP([]byte(payload), nil, nil); err != nil {
 			return nil, err
 		} else if n != len(payload) {
 			return nil, fmt.Errorf("short datagram write")
