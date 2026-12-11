@@ -171,6 +171,8 @@ func (r *runtime) Execute(ctx context.Context, task scribe.Task) (output scribe.
 			setFunction(vm, module, "call", r.capability(ctx, task, &denied), 1, true)
 			modules["sirius"] = rt.TableValue(module)
 			vm.SetEnv(vm.GlobalEnv(), "sirius", modules["sirius"])
+			modules["release"] = loadReleaseLibrary(vm)
+			vm.SetEnv(vm.GlobalEnv(), "release", modules["release"])
 		} else if err := loadNSE(ctx, vm, task, modules); err != nil {
 			return execdiag.At(err, execdiag.Initialize)
 		}

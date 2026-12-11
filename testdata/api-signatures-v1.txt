@@ -636,6 +636,99 @@ job: type Result struct {
 	Report report.Envelope `json:"report"`
 }
 
+release: const (
+	MaxReleaseBytes    = 128
+	MaxComponents      = 8
+	MaxRules           = 512
+	MaxRangesPerRule   = 32
+	MaxExcludesPerRule = 32
+)
+
+release: const (
+	OutcomeMatched    Outcome = "matched"
+	OutcomeNotMatched Outcome = "not_matched"
+	OutcomeUnknown    Outcome = "unknown"
+)
+
+release: const (
+	SchemeNumeric Scheme = "numeric"
+
+	SchemeApacheHTTPD Scheme = "apache-httpd"
+)
+
+release: func (rs *RuleSet) Match(rawRelease string, opts MatchOptions) (BatchResult, error)
+
+release: func Compare(a, b Release) (int, error)
+
+release: func CompareStrings(a, b string, scheme Scheme) (int, error)
+
+release: func CompileRules(rules []Rule, scheme Scheme) (*RuleSet, error)
+
+release: func MatchRules(rawRelease string, rules []Rule, opts MatchOptions) (BatchResult, error)
+
+release: func Parse(raw string, scheme Scheme) (Release, error)
+
+release: func ValidScheme(scheme Scheme) bool
+
+release: type BatchResult struct {
+	Release         Release     `json:"release"`
+	MatchedCount    int         `json:"matched_count"`
+	NotMatchedCount int         `json:"not_matched_count"`
+	UnknownCount    int         `json:"unknown_count"`
+	InRangeCount    int         `json:"in_range_count"`
+	Results         []RuleMatch `json:"results"`
+}
+
+release: type MatchOptions struct {
+	Scheme       Scheme `json:"scheme,omitempty"`
+	Platform     string `json:"platform,omitempty"`
+	BackportRisk bool   `json:"backport_risk,omitempty"`
+}
+
+release: type Outcome string
+
+release: type Range struct {
+	Exact        string `json:"exact,omitempty"`
+	Min          string `json:"min,omitempty"`
+	MinExclusive bool   `json:"min_exclusive,omitempty"`
+	Max          string `json:"max,omitempty"`
+	MaxExclusive bool   `json:"max_exclusive,omitempty"`
+}
+
+release: type Release struct {
+	Raw          string   `json:"raw"`
+	Canonical    string   `json:"canonical"`
+	Scheme       Scheme   `json:"scheme"`
+	Components   []uint64 `json:"components"`
+	Branch       string   `json:"branch,omitempty"`
+	BranchClass  string   `json:"branch_class,omitempty"`
+	Prerelease   string   `json:"prerelease,omitempty"`
+	BackportRisk bool     `json:"backport_risk,omitempty"`
+}
+
+release: type Rule struct {
+	ID                   string   `json:"id"`
+	Branch               string   `json:"branch,omitempty"`
+	Ranges               []Range  `json:"ranges"`
+	Exclude              []string `json:"exclude,omitempty"`
+	RequirePlatform      string   `json:"require_platform,omitempty"`
+	HasUnverifiedPrereqs bool     `json:"has_unverified_prerequisites,omitempty"`
+}
+
+release: type RuleMatch struct {
+	ID           string  `json:"id"`
+	Outcome      Outcome `json:"outcome"`
+	InRange      bool    `json:"in_range"`
+	MatchedRange int     `json:"matched_range,omitempty"`
+	Reason       string  `json:"reason,omitempty"`
+}
+
+release: type RuleSet struct {
+	// contains filtered or unexported fields
+}
+
+release: type Scheme string
+
 report: func Map(r scribe.Result) Envelope
 
 report: type Envelope struct {
