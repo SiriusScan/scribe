@@ -25,7 +25,11 @@ before rule evaluation, under the same finite invocation budget.
 the submitted task. Host is the logical hostname or unbracketed IP. Optional IP is
 the fixed connection address. Port zero means a host-only task. State, protocol,
 and service are supplied facts; scripts must not infer that missing information
-is known. `args` is the caller's argument object, or an empty table.
+is known. Both the rule and action receive `target.confidence`, the existing
+endpoint identity score from 0 to 1. Zero means unspecified. Modules running
+on earlier engines may receive nil. Use this field as an identity hint and
+derive finding confidence separately from the evidence the action observes.
+`args` is the caller's argument object, or an empty table.
 
 Source is limited to 1 MiB. Go arguments and capability values use explicit
 JSON-compatible scalars, string-keyed maps, and arrays. Lua integers are signed
