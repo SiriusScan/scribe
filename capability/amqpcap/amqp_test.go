@@ -27,7 +27,7 @@ func startFrame(properties, mechanisms, locales []byte) []byte {
 func TestReadStart(t *testing.T) {
 	wire := startFrame([]byte("\x0ccapabilitiesF\x00\x00\x00\x09\x06notifyt\x01"), []byte("PLAIN AMQPLAIN"), []byte("en_US"))
 	got, err := readStart(iotestReader(wire))
-	if err != nil || !reflect.DeepEqual(got, []any{"PLAIN", "AMQPLAIN"}) {
+	if err != nil || !reflect.DeepEqual(got["offered_mechanisms"], []any{"PLAIN", "AMQPLAIN"}) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	for end := range wire {
@@ -65,4 +65,30 @@ func altered(data []byte, index int, value byte) []byte {
 	copy := bytes.Clone(data)
 	copy[index] = value
 	return copy
+}
+
+func TestReadStartRabbitMQIdentity(t *testing.T) {
+	props := []byte("\x07productS\x00\x00\x00\x08RabbitMQ\x07versionS\x00\x00\x00\x054.2.3\x04hostS\x00\x00\x00\x06secret")
+	for _, tc := range []struct {
+		name    string
+		props   []byte
+		release string
+	}{
+		{"exact identity", props, "4.2.3"},
+		{"different case", bytes.ReplaceAll(props, []byte("RabbitMQ"), []byte("RabbitMq")), ""},
+		{"leading zero", bytes.ReplaceAll(props, []byte("4.2.3"), []byte("04.23")), ""},
+		{"suffix", bytes.ReplaceAll(props, []byte("4.2.3"), []byte("4.2-b")), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := readStart(bytes.NewReader(startFrame(tc.props, []byte("PLAIN"), []byte("en_US"))))
+			wantFields := 3
+			if tc.release != "" {
+				wantFields += 2
+			}
+			if err != nil || len(got) != wantFields || (tc.release != "" &&
+				(got["product"] != "RabbitMQ" || got["release"] != tc.release)) {
+				t.Fatalf("got %v, %v", got, err)
+			}
+		})
+	}
 }

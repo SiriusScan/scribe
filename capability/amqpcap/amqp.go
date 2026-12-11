@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,9 +18,12 @@ import (
 
 const protocolHeader = "AMQP\x00\x00\x09\x01"
 
+var canonicalRelease = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
+
 // Function implements amqp.negotiate. It accepts no arguments and sends only
 // the AMQP protocol header to the selected broker. The connection closes after
-// reading Connection.Start, without sending Connection.Start-Ok.
+// reading Connection.Start, without sending Connection.Start-Ok. A complete
+// greeting may also supply the pair product="RabbitMQ" and release="x.y.z".
 func Function(ctx context.Context, target scribe.Target, args []any) (any, error) {
 	service := strings.ToLower(target.Service)
 	if ctx == nil || len(args) != 0 || target.Protocol != "tcp" || target.Port == 0 ||
@@ -60,20 +64,18 @@ func Function(ctx context.Context, target scribe.Target, args []any) (any, error
 	if _, err := io.WriteString(stream, protocolHeader); err != nil {
 		return nil, err
 	}
-	mechanisms, err := readStart(stream)
+	observation, err := readStart(stream)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"protocol_version": "0-9-1", "transport_encrypted": encrypted,
-		"offered_mechanisms": mechanisms, "observation_complete": true,
-	}, nil
+	observation["transport_encrypted"] = encrypted
+	return observation, nil
 }
 
-func readStart(r io.Reader) ([]any, error) {
+func readStart(r io.Reader) (map[string]any, error) {
 	invalid := errors.New("invalid AMQP Connection.Start")
 	var header [7]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
@@ -92,8 +94,8 @@ func readStart(r io.Reader) ([]any, error) {
 		return nil, invalid
 	}
 	payload := fields{data: frame[6:size]}
-	properties := payload.long()
-	if !table(properties, 0) {
+	properties := make(map[string]string, 2)
+	if !table(payload.long(), 0, properties) {
 		return nil, invalid
 	}
 	mechanisms := tokens(payload.long(), true)
@@ -101,7 +103,15 @@ func readStart(r io.Reader) ([]any, error) {
 	if mechanisms == nil || locales == nil || !payload.complete() {
 		return nil, invalid
 	}
-	return mechanisms, nil
+	observation := map[string]any{
+		"protocol_version": "0-9-1", "offered_mechanisms": mechanisms, "observation_complete": true,
+	}
+	release := properties["version"]
+	if properties["product"] == "RabbitMQ" && len(release) <= 20 && canonicalRelease.MatchString(release) {
+		observation["product"] = "RabbitMQ"
+		observation["release"] = release
+	}
+	return observation, nil
 }
 
 func tokens(data []byte, mechanism bool) []any {
@@ -165,7 +175,7 @@ func (f *fields) complete() bool {
 	return !f.bad && len(f.data) == 0
 }
 
-func table(data []byte, depth int) bool {
+func table(data []byte, depth int, properties map[string]string) bool {
 	if data == nil || depth > 8 {
 		return false
 	}
@@ -173,10 +183,18 @@ func table(data []byte, depth int) bool {
 	seen := map[string]bool{}
 	for len(f.data) != 0 {
 		name := string(f.take(uint32(f.octet())))
-		if name == "" || seen[name] || !f.value(depth) {
+		if name == "" || seen[name] || len(f.data) == 0 {
 			return false
 		}
 		seen[name] = true
+		if properties != nil && (name == "product" || name == "version") && f.data[0] == 'S' {
+			f.octet()
+			if value := f.long(); len(value) <= 20 {
+				properties[name] = string(value)
+			}
+		} else if !f.value(depth) {
+			return false
+		}
 	}
 	return f.complete()
 }
@@ -198,7 +216,7 @@ func (f *fields) value(depth int) bool {
 	case 'S', 'x':
 		f.long()
 	case 'F':
-		return table(f.long(), depth+1)
+		return table(f.long(), depth+1, nil)
 	case 'A':
 		data := f.long()
 		if data == nil || depth >= 8 {
