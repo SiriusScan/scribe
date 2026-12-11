@@ -249,6 +249,7 @@ func (c *Client) requestBody(ctx context.Context, target scribe.Target, args []a
 	if err != nil {
 		return nil, fmt.Errorf("HTTP request: %w", err)
 	}
+	observedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, c.maxBodyBytes+1))
 	if err != nil {
@@ -266,9 +267,10 @@ func (c *Client) requestBody(ctx context.Context, target scribe.Target, args []a
 		responseHeaders[strings.ToLower(name)] = copyValues
 	}
 	return map[string]any{
-		"status":  int64(resp.StatusCode),
-		"headers": responseHeaders,
-		"body":    string(body),
+		"status":      int64(resp.StatusCode),
+		"headers":     responseHeaders,
+		"body":        string(body),
+		"observed_at": observedAt,
 	}, nil
 }
 

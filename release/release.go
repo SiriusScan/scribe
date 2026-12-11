@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Scheme selects explicit product/vendor release parsing and comparison semantics.
@@ -23,6 +24,10 @@ const (
 	// major.minor.patch tuples, 2.x odd-minor development branch classification,
 	// and explicit prerelease/dev qualifier handling.
 	SchemeApacheHTTPD Scheme = "apache-httpd"
+	// SchemeNGINXOSS parses NGINX Open Source upstream releases: exact
+	// major.minor.patch tuples with 1.x even-minor stable / odd-minor mainline
+	// branch classification.
+	SchemeNGINXOSS Scheme = "nginx-oss"
 )
 
 // Bounds keep pure evaluation finite for untrusted banners and large rule sets.
@@ -64,13 +69,19 @@ type Rule struct {
 	Exclude              []string `json:"exclude,omitempty"`
 	RequirePlatform      string   `json:"require_platform,omitempty"`
 	HasUnverifiedPrereqs bool     `json:"has_unverified_prerequisites,omitempty"`
+	// EndOfSupportDate is an optional YYYY-MM-DD upstream lifecycle cutoff.
+	// When set, evaluation requires MatchOptions.EvaluatedAt (UTC RFC3339) and
+	// matches only when the UTC observation date is strictly after the cutoff.
+	EndOfSupportDate string `json:"end_of_support_date,omitempty"`
 }
 
 // MatchOptions carries observed context for evaluating one release against rules.
 type MatchOptions struct {
-	Scheme       Scheme `json:"scheme,omitempty"`
-	Platform     string `json:"platform,omitempty"`
-	BackportRisk bool   `json:"backport_risk,omitempty"`
+	Scheme               Scheme `json:"scheme,omitempty"`
+	Platform             string `json:"platform,omitempty"`
+	BackportRisk         bool   `json:"backport_risk,omitempty"`
+	EvaluatedAt          string `json:"evaluated_at,omitempty"`
+	ReleasePublishedDate string `json:"release_published_date,omitempty"`
 }
 
 // Outcome classifies one rule evaluation against an observed release.
@@ -103,7 +114,7 @@ type BatchResult struct {
 
 // ValidScheme reports whether scheme is a supported explicit release scheme.
 func ValidScheme(scheme Scheme) bool {
-	return scheme == SchemeNumeric || scheme == SchemeApacheHTTPD
+	return scheme == SchemeNumeric || scheme == SchemeApacheHTTPD || scheme == SchemeNGINXOSS
 }
 
 // Parse parses a release string under explicit scheme semantics.
@@ -146,8 +157,8 @@ func Parse(raw string, scheme Scheme) (Release, error) {
 	if len(parts) > MaxComponents {
 		return Release{}, fmt.Errorf("release %q exceeds %d numeric components", raw, MaxComponents)
 	}
-	if scheme == SchemeApacheHTTPD && len(parts) != 3 {
-		return Release{}, fmt.Errorf("apache-httpd release %q must have exact major.minor.patch components", raw)
+	if (scheme == SchemeApacheHTTPD || scheme == SchemeNGINXOSS) && len(parts) != 3 {
+		return Release{}, fmt.Errorf("%s release %q must have exact major.minor.patch components", scheme, raw)
 	}
 
 	comps := make([]uint64, len(parts))
@@ -182,8 +193,24 @@ func Parse(raw string, scheme Scheme) (Release, error) {
 	}
 	if scheme == SchemeApacheHTTPD {
 		rel.BranchClass = apacheBranchClass(comps[0], comps[1])
+	} else if scheme == SchemeNGINXOSS {
+		rel.BranchClass = nginxOSSBranchClass(comps[0], comps[1])
 	}
 	return rel, nil
+}
+
+func nginxOSSBranchClass(major, minor uint64) string {
+	switch major {
+	case 1:
+		if minor%2 == 0 {
+			return "stable"
+		}
+		return "mainline"
+	case 0:
+		return "legacy"
+	default:
+		return "unknown"
+	}
 }
 
 func apacheBranchClass(major, minor uint64) string {
@@ -302,6 +329,26 @@ type compiledRule struct {
 	exclude              [][]uint64
 	requirePlatform      string
 	hasUnverifiedPrereqs bool
+	endOfSupportDate     string
+}
+
+func validateCalendarDate(dateStr string) bool {
+	if len(dateStr) != 10 || dateStr[4] != '-' || dateStr[7] != '-' {
+		return false
+	}
+	t, err := time.Parse("2006-01-02", dateStr)
+	return err == nil && t.Format("2006-01-02") == dateStr
+}
+
+func parseEvaluatedUTCDate(raw string) (string, bool) {
+	if raw == "" || !strings.HasSuffix(raw, "Z") {
+		return "", false
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return "", false
+	}
+	return t.UTC().Format("2006-01-02"), true
 }
 
 // RuleSet is an immutable, pre-validated set of release rules for fast
@@ -366,6 +413,10 @@ func CompileRules(rules []Rule, scheme Scheme) (*RuleSet, error) {
 			}
 		}
 
+		if rule.EndOfSupportDate != "" && !validateCalendarDate(rule.EndOfSupportDate) {
+			return nil, fmt.Errorf("rule %q: invalid end_of_support_date %q (expected YYYY-MM-DD)", rule.ID, rule.EndOfSupportDate)
+		}
+
 		compiled[i] = compiledRule{
 			id:                   rule.ID,
 			branch:               rule.Branch,
@@ -373,6 +424,7 @@ func CompileRules(rules []Rule, scheme Scheme) (*RuleSet, error) {
 			exclude:              excludes,
 			requirePlatform:      strings.ToLower(strings.TrimSpace(rule.RequirePlatform)),
 			hasUnverifiedPrereqs: rule.HasUnverifiedPrereqs,
+			endOfSupportDate:     rule.EndOfSupportDate,
 		}
 	}
 	return &RuleSet{scheme: scheme, rules: compiled}, nil
@@ -450,12 +502,21 @@ func (rs *RuleSet) Match(rawRelease string, opts MatchOptions) (BatchResult, err
 	rel.BackportRisk = opts.BackportRisk
 	platform := strings.ToLower(strings.TrimSpace(opts.Platform))
 
+	evalDate, evalValid := "", false
+	if opts.EvaluatedAt != "" {
+		evalDate, evalValid = parseEvaluatedUTCDate(opts.EvaluatedAt)
+	}
+	pubDate := ""
+	if opts.ReleasePublishedDate != "" && validateCalendarDate(opts.ReleasePublishedDate) {
+		pubDate = opts.ReleasePublishedDate
+	}
+
 	out := BatchResult{
 		Release: rel,
 		Results: make([]RuleMatch, len(rs.rules)),
 	}
 	for i := range rs.rules {
-		rm := evaluateCompiledRule(&rs.rules[i], rel, platform, rs.scheme)
+		rm := evaluateCompiledRule(&rs.rules[i], rel, platform, rs.scheme, opts.EvaluatedAt != "", evalDate, evalValid, pubDate)
 		out.Results[i] = rm
 		if rm.InRange {
 			out.InRangeCount++
@@ -472,7 +533,7 @@ func (rs *RuleSet) Match(rawRelease string, opts MatchOptions) (BatchResult, err
 	return out, nil
 }
 
-func evaluateCompiledRule(rule *compiledRule, rel Release, platform string, scheme Scheme) RuleMatch {
+func evaluateCompiledRule(rule *compiledRule, rel Release, platform string, scheme Scheme, hasEvaluatedAt bool, evalDate string, evalValid bool, pubDate string) RuleMatch {
 	if rule.branch != "" && rel.Branch != rule.branch {
 		return RuleMatch{ID: rule.id, Outcome: OutcomeNotMatched, Reason: "branch_mismatch"}
 	}
@@ -512,6 +573,24 @@ func evaluateCompiledRule(rule *compiledRule, rel Release, platform string, sche
 	}
 	if rule.hasUnverifiedPrereqs {
 		return RuleMatch{ID: rule.id, Outcome: OutcomeUnknown, InRange: true, MatchedRange: matchedRange, Reason: "prerequisites_unverified"}
+	}
+	if rule.endOfSupportDate != "" {
+		if !hasEvaluatedAt {
+			return RuleMatch{ID: rule.id, Outcome: OutcomeUnknown, InRange: true, MatchedRange: matchedRange, Reason: "missing_clock"}
+		}
+		if !evalValid {
+			return RuleMatch{ID: rule.id, Outcome: OutcomeUnknown, InRange: true, MatchedRange: matchedRange, Reason: "invalid_clock"}
+		}
+		if pubDate != "" && evalDate < pubDate {
+			return RuleMatch{ID: rule.id, Outcome: OutcomeUnknown, InRange: true, MatchedRange: matchedRange, Reason: "clock_before_release"}
+		}
+		if evalDate < rule.endOfSupportDate {
+			return RuleMatch{ID: rule.id, Outcome: OutcomeNotMatched, InRange: true, MatchedRange: matchedRange, Reason: "before_end_of_support"}
+		}
+		if evalDate == rule.endOfSupportDate {
+			return RuleMatch{ID: rule.id, Outcome: OutcomeUnknown, InRange: true, MatchedRange: matchedRange, Reason: "on_end_of_support_boundary"}
+		}
+		return RuleMatch{ID: rule.id, Outcome: OutcomeMatched, InRange: true, MatchedRange: matchedRange, Reason: "past_end_of_support"}
 	}
 	return RuleMatch{ID: rule.id, Outcome: OutcomeMatched, InRange: true, MatchedRange: matchedRange, Reason: "release_in_range"}
 }

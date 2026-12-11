@@ -82,6 +82,34 @@ end }`
 	if err := Check(scribe.Script{ID: "nse", Dialect: scribe.NSE, Source: []byte(`local r = require("release")`)}); err == nil {
 		t.Fatal("NSE dialect should not expose release module")
 	}
+
+	// Verify nginx-oss scheme and UTC date boundaries / missing clock in Lua.
+	nginxSource := `
+return {
+  api_version = 1,
+  action = function()
+    local rules = {
+      { id = "nginx-1.28-eol", branch = "1.28", ranges = { { min = "1.28.0", max = "1.28.3" } }, end_of_support_date = "2026-04-14" },
+    }
+    local noClock = release.match_rules("1.28.3", rules, { scheme = "nginx-oss", release_published_date = "2026-03-24" })
+    assert(noClock.results[1].outcome == "unknown" and noClock.results[1].reason == "missing_clock")
+    local before = release.match_rules("1.28.3", rules, { scheme = "nginx-oss", evaluated_at = "2026-04-13T12:00:00Z", release_published_date = "2026-03-24" })
+    assert(before.results[1].outcome == "not_matched" and before.results[1].reason == "before_end_of_support")
+    local boundary = release.match_rules("1.28.3", rules, { scheme = "nginx-oss", evaluated_at = "2026-04-14T12:00:00Z", release_published_date = "2026-03-24" })
+    assert(boundary.results[1].outcome == "unknown" and boundary.results[1].reason == "on_end_of_support_boundary")
+    local after = release.match_rules("1.28.3", rules, { scheme = "nginx-oss", evaluated_at = "2026-04-15T00:00:01Z", release_published_date = "2026-03-24" })
+    assert(after.results[1].outcome == "matched" and after.results[1].reason == "past_end_of_support")
+    return { data = { branch_class = after.release.branch_class, matched = after.matched_count } }
+  end,
+}`
+	out3, err := r.Execute(context.Background(), task(scribe.Sirius, nginxSource))
+	if err != nil {
+		t.Fatalf("nginx lifecycle Lua test failed: %v", err)
+	}
+	d3 := out3.Data.(map[string]any)
+	if d3["branch_class"] != "stable" || d3["matched"] != int64(1) {
+		t.Fatalf("unexpected nginx Lua data: %+v", d3)
+	}
 }
 
 func BenchmarkLuaReleaseMatchRules(b *testing.B) {

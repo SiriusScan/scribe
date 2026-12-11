@@ -654,6 +654,8 @@ release: const (
 	SchemeNumeric Scheme = "numeric"
 
 	SchemeApacheHTTPD Scheme = "apache-httpd"
+
+	SchemeNGINXOSS Scheme = "nginx-oss"
 )
 
 release: func (rs *RuleSet) Match(rawRelease string, opts MatchOptions) (BatchResult, error)
@@ -680,9 +682,11 @@ release: type BatchResult struct {
 }
 
 release: type MatchOptions struct {
-	Scheme       Scheme `json:"scheme,omitempty"`
-	Platform     string `json:"platform,omitempty"`
-	BackportRisk bool   `json:"backport_risk,omitempty"`
+	Scheme               Scheme `json:"scheme,omitempty"`
+	Platform             string `json:"platform,omitempty"`
+	BackportRisk         bool   `json:"backport_risk,omitempty"`
+	EvaluatedAt          string `json:"evaluated_at,omitempty"`
+	ReleasePublishedDate string `json:"release_published_date,omitempty"`
 }
 
 release: type Outcome string
@@ -713,6 +717,8 @@ release: type Rule struct {
 	Exclude              []string `json:"exclude,omitempty"`
 	RequirePlatform      string   `json:"require_platform,omitempty"`
 	HasUnverifiedPrereqs bool     `json:"has_unverified_prerequisites,omitempty"`
+
+	EndOfSupportDate string `json:"end_of_support_date,omitempty"`
 }
 
 release: type RuleMatch struct {
