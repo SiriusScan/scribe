@@ -226,8 +226,10 @@ preserves fresh invocation state, and HTTP reuse is partitioned by logical
 hostname, fixed IP, port and TLS. See [engine throughput](docs/engine-throughput.md)
 for SDK options, cancellation/streaming behavior and measured before/after results.
 
-Consume ping++ PR #1 `pingpp.scan/v1` JSONL with
-`scribe --dialect sirius --script check.lua --pingpp-jsonl scan.jsonl`.
+Consume `pingpp.scan/v1` JSONL with
+`scribe --dialect sirius --script check.lua --pingpp-jsonl scan.jsonl` (see
+[ping++ producer compatibility](#ping-producer-compatibility) for revision
+status and fixture verification).
 The importable `adapter/pingpp.NewReader(r).Next` feeds `RunTargetStream` and
 existing selection. Only attempted confirmed-open endpoints are scheduled;
 strong/exact endpoint claims supply unambiguous service/product/version facts.
@@ -680,7 +682,62 @@ planner work. Boundary fixtures preserve product identification and missing-prod
 false-clean guards. No public API change or throughput claim. Live consumer
 persistence remains separate; Phase 3 stays paused.
 
-Pipe a live ping++ emitter directly into Scribe without an intermediate file:
+### ping++ producer compatibility
+
+Checked-in inert JSONL fixtures are the portable way to verify the
+`pingpp.scan/v1` decoder without an external scanner or sibling checkout. The
+default Go CI matrix runs the fixture conformance suite and opt-in validation
+checks on every OS and Go version:
+
+```sh
+go test -race -v ./adapter/pingpp ./internal/pingpprepo -run '^Test(Reader|FixtureConformance|RealEmitter|Validate)$'
+```
+
+The committed inert fixtures under `adapter/pingpp/testdata/` all use RFC 5737
+documentation addresses (`192.0.2.1`) with no live scan execution:
+
+- [`adapter/pingpp/testdata/scan.jsonl`](adapter/pingpp/testdata/scan.jsonl):
+  hand-authored fixture modeled on the `pingpp.scan/v1` schema reference from
+  `SiriusScan/pingpp` PR #1 (`ff4085905039cbbc759a0a75fab897b49316ef1a`),
+  covering confirmed-open vs `responsive` filtering and TLS/HTTP/nginx claims.
+- [`adapter/pingpp/testdata/prototype-emitter.jsonl`](adapter/pingpp/testdata/prototype-emitter.jsonl):
+  hand-constructed fixture matching the exact JSON document emitted by
+  `SiriusScan/pingpp` `cmd/pingpp-scan/main.go` at
+  `24ac3f261cfeee2576b95b82e81231671a730885` (one `open` and one `unknown` TCP
+  endpoint, no identity claims).
+- [`adapter/pingpp/testdata/truncated.jsonl`](adapter/pingpp/testdata/truncated.jsonl):
+  hand-authored stream with one valid `pingpp.scan/v1` document followed by a
+  truncated trailing JSON line, verifying that prior targets do not imply clean
+  EOF.
+
+| ping++ source snapshot | Parser compatibility (`pingpp.scan/v1`) | Prototype availability (`cmd/pingpp-scan`) | Release support (Sirius engine) |
+| --- | --- | --- | --- |
+| [Sirius engine pin](https://github.com/SiriusScan/pingpp/tree/9508a16c40a49746feb7cab4b8c1c358246169b0) (`9508a16c...`) | Not applicable (no emitter) | Absent (`cmd/pingpp-scan` missing) | Unsupported |
+| [Default branch `master`](https://github.com/SiriusScan/pingpp/tree/a6e4289ccaf46421257f418d3f4a8b30c76d863b) (`a6e4289c...`) | Not applicable (no emitter) | Absent (`cmd/pingpp-scan` missing) | Unsupported |
+| [PR #1 head](https://github.com/SiriusScan/pingpp/tree/ff4085905039cbbc759a0a75fab897b49316ef1a/cmd) (`ff408590...`) | Schema reference (`cmd/pingpp scan --format jsonl` emits `pingpp.scan/v1` by source inspection; real producer output unverified) | Absent (`cmd/pingpp` only; no `cmd/pingpp-scan`) | Unsupported (unmerged PR) |
+| [Prototype emitter branch `scribe-v1.2.0-emitter`](https://github.com/SiriusScan/pingpp/tree/24ac3f261cfeee2576b95b82e81231671a730885/cmd/pingpp-scan) (`24ac3f26...`) | Supported (emits `pingpp.scan/v1` TCP observations) | Available on separate prototype branch | Unsupported (unreleased prototype) |
+
+Scribe supports the `pingpp.scan/v1` wire format. Native integration with the
+Sirius engine is not verified or advertised until a tested Sirius release
+carries a compatible producer.
+
+To opt into the external producer checks against a local checkout of
+`SiriusScan/pingpp` at `24ac3f261cfeee2576b95b82e81231671a730885`, set
+`PINGPP_REPO` to its path and run:
+
+```sh
+PINGPP_REPO=/abs/path/to/pingpp go test -count=1 -v ./adapter/pingpp -run '^TestRealEmitter$'
+PINGPP_REPO=/abs/path/to/pingpp go test -count=1 -v ./cmd/scribe -run '^TestRealEmitterExecution$'
+```
+
+When `PINGPP_REPO` is unset, both tests skip with an explicit reason. When
+`PINGPP_REPO` is set to a missing path, non-Git directory, wrong revision,
+modified `cmd/pingpp-scan` working tree, or a checkout lacking
+`cmd/pingpp-scan/main.go`, the tests fail with an actionable diagnostic.
+
+With the prototype `cmd/pingpp-scan` binary built from revision
+`24ac3f261cfeee2576b95b82e81231671a730885`, you can pipe its output directly
+into Scribe without an intermediate file:
 
 ```sh
 set -o pipefail
