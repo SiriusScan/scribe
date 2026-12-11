@@ -34,10 +34,23 @@ scripts and targets require trusted access. Keep HTTP concerns out of the root A
 ## Scribe HTTP service
 
 The default service endpoint is `POST http://127.0.0.1:8080/run`.
-Deploy with `sudo env PATH="$PATH" make install-service`; the checked-in
-`deploy/scribe.service` runs as `scribe`, starts at boot and restarts on failure.
-Reinstalling with `make install` restarts an active service. Check listening ports
-before changing the bind address, and keep access restricted to trusted callers.
+The checked-in `deploy/scribe.service` uses portable loopback defaults
+(`127.0.0.1:8080`, `DynamicUser=yes`, `StateDirectory=scribe`, least-privilege
+filesystem restrictions); site-specific overrides (such as a static `User=scribe`,
+`Group=scribe`, custom `WorkingDirectory`, or alternate listen address) live in
+`/etc/systemd/system/scribe.service.d/override.conf` (example in
+`deploy/override.conf.example`). Pass `DROPIN=deploy/override.conf.example` on
+initial setup or first-time migration from a static unit; subsequent upgrades
+omit `DROPIN` and preserve the existing drop-in. When passing `HEALTH_CHECK_CMD`
+under `sudo`, run `smoke-http.py` as the service user (for example
+`HEALTH_CHECK_CMD='sudo -u scribe python3 scripts/smoke-http.py'`) so the service
+can read the temporary fixture directory. Build (`make build`), stage
+(`make stage DESTDIR=...`, never calls `systemctl`), and activate
+(`sudo make activate-service STAGE_DIR=...`) are separated, or composed with
+`sudo env PATH="$PATH" make install-service` (single reload/restart, automatic
+rollback on failure; manual `sudo make rollback-service`). `make install` is
+CLI-only and never restarts an active service. Check listening ports before
+changing the bind address, and keep access restricted to trusted callers.
 Requests are `{"args":["--dialect","sirius", ...]}` using CLI flags and
 server-local script paths. Responses are JSONL execution records, including
 status and verdict. Require a complete stream and completed execution; only
@@ -822,3 +835,18 @@ completeness describes delivery only and stays independent of per-result status
 and verdict. Additive API golden fixtures (`testdata/api-v1.txt`,
 `testdata/api-signatures-v1.txt`) and wire goldens
 (`testdata/receipt-v1-*.golden.jsonl`) pin the contract. Phase 3 stays paused.
+
+Service packaging and reversible upgrades (issue #10): `make build`, `make stage`
+(requires `DESTDIR`, never calls `systemctl`), `make validate-service`,
+`make activate-service`, and `make rollback-service` share `scripts/deploy-service.sh`.
+`make install` is CLI-only and never invokes `systemctl`. `deploy/scribe.service`
+uses portable local-only defaults (`127.0.0.1:8080`, `DynamicUser=yes`,
+`StateDirectory=scribe`, least-privilege restrictions); site settings belong in
+machine-local drop-ins (example `deploy/override.conf.example`) preserved across
+upgrades unless `DROPIN` is explicitly passed. `activate-service` validates
+binary/version, unit + drop-ins, prefix contract, non-root identity, and working
+directories before mutating live paths, performs one `daemon-reload` and one
+`restart`, verifies version and service health, and restores the prior snapshot on
+failure while reporting failed step and version/commit. Offline packaging tests in
+`internal/deploy/packaging_test.go` run without sudo, network, or live service
+changes. Phase 3 stays paused.

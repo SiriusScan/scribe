@@ -12,3 +12,7 @@ internal/thirdparty/golua/** -whitespace
 # Keep compatibility fixture pins and evidence snapshot stable across platforms.
 compat/fixtures/*.nse text eol=lf
 compat/report.json text eol=lf
+
+# Keep systemd unit/drop-in fixtures and POSIX deployment scripts LF on every checkout.
+deploy/* text eol=lf
+scripts/*.sh text eol=lf

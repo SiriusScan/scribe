@@ -131,8 +131,10 @@ does not certify dynamic accesses or runtime behavior; dynamic requires fail.
 Reports are JSONL with a nonzero exit on unsupported references or syntax errors.
 
 `scribe --version` prints the module/build version and commit.
-`make install` builds with the current Git revision embedded and installs into
-`/usr/local/bin`; `PREFIX` and `DESTDIR` may override the destination.
+`make install` is a CLI-only install: it builds with the current Git revision embedded
+and atomically installs the binary into `$(DESTDIR)$(PREFIX)/bin/scribe` (default
+`PREFIX=/usr/local`). It never invokes `systemctl` or restarts an active service, so
+updating the CLI binary stays separate from service activation decisions.
 
 HTTP mode: run `scribe serve --listen 127.0.0.1:8080`, then send
 `POST /run` with `{"args":["--dialect","sirius","--script","examples/scripts/example.lua","--host","example.internal"]}`
@@ -156,6 +158,50 @@ requests return 503), and finite HTTP read/write timeouts. Client disconnects an
 server termination cancel execution through the existing context path. There is no
 queue or persistence. CLI help/version commands are not HTTP execution requests.
 
+## Systemd service packaging and deployment
+
+The checked-in unit [deploy/scribe.service](deploy/scribe.service) uses a portable,
+local-only default (`127.0.0.1:8080`, `DynamicUser=yes`, `StateDirectory=scribe`,
+`WorkingDirectory=/var/lib/scribe`) with least-privilege restrictions
+(`NoNewPrivileges=true`, `PrivateTmp=true`, `ProtectSystem=strict`, `ProtectHome=true`,
+`UMask=0077`). It requires no preexisting site account or repository checkout.
+
+Build, stage, validate, activate, and rollback are separate steps implemented by
+[scripts/deploy-service.sh](scripts/deploy-service.sh):
+
+```sh
+# 1. Clean install or upgrade: build as an unprivileged user
+make build
+
+# 2. Stage binary and prefix-matched unit under a stage root (never calls systemctl)
+make stage DESTDIR=/tmp/scribe-stage PREFIX=/usr/local
+
+# 3. Validate the staged root offline (or omit DESTDIR to check host identity/paths)
+make validate-service DESTDIR=/tmp/scribe-stage PREFIX=/usr/local
+
+# 4. Activate on the target host: validates binary/version, unit + drop-ins,
+#    identity, and working directory; snapshots the prior release; atomically swaps
+#    files; runs one daemon-reload and one restart; verifies version and health;
+#    and automatically rolls back on failure, reporting the failed step and version.
+sudo make activate-service STAGE_DIR=/tmp/scribe-stage PREFIX=/usr/local
+```
+
+- **Custom prefix**: pass `PREFIX=/opt/scribe` to `stage`, `validate-service`,
+  `activate-service`, and `rollback-service`. Staging renders `ExecStart` in the unit
+  (and any staged `DROPIN`) to `${PREFIX}/bin/scribe` so the binary and unit stay aligned.
+- **Composed upgrade**: `sudo env PATH="$PATH" make install-service` runs `build`,
+  stages into a temporary directory without calling `systemctl`, and runs
+  `activate-service` with `EXPECTED_VERSION`/`EXPECTED_COMMIT` checks and a single
+  reload/restart. Optional `HEALTH_CHECK_CMD` (for example `python3 scripts/smoke-http.py`)
+  runs after `systemctl is-active` and triggers automatic rollback on failure.
+- **Manual rollback**: `sudo make rollback-service` (with the same `PREFIX`, if custom)
+  atomically restores the preserved previous binary, unit, and modified drop-in from
+  `$(PREFIX)/lib/scribe/rollback`, verifies the restored `--version`, and performs one
+  reload/restart.
+- **CLI-only binary updates**: `make install` installs only the CLI binary and never
+  calls `systemctl`. Use `make activate-service` or `make restart-service` when you
+  intend to release to a running service.
+
 ## Systemd HTTP deployment
 
 Default service URL: `http://127.0.0.1:8080/run` (POST). The shipped systemd unit
@@ -163,14 +209,30 @@ binds loopback by default. Because this endpoint has no built-in authentication,
 keep it on loopback or restrict access with an authenticated reverse proxy and
 host firewall rules when binding another address.
 
-From a checkout, run `sudo env PATH="$PATH" make install-service`.
-This installs the pinned checkout build and `deploy/scribe.service`, enables it
-at boot, and restarts it. Subsequent `make install` restarts an active service;
-`make restart-service` explicitly restarts it (both require system privileges).
-The unit defaults to `User=scribe`, `Group=scribe`, and `WorkingDirectory=/opt/scribe`,
-and restarts on failure. Adjust these values for your host environment. Scripts must
-exist on the server; its private `/tmp` is separate from caller `/tmp`.
-Use `systemctl status scribe` and `journalctl -u scribe` for diagnostics.
+Site-specific settings (for example, `User=scribe`, `Group=scribe`,
+`WorkingDirectory=/var/lib/scribe`, and `--listen 127.0.0.1:18081`)
+live in the explicit machine-local drop-in
+`/etc/systemd/system/scribe.service.d/override.conf`, modeled in
+[deploy/override.conf.example](deploy/override.conf.example).
+
+On initial setup with site-specific settings or on first-time migration from a
+static unit without an existing drop-in, adjust the example for your host and
+pass the drop-in explicitly to retain the intended listener and service identity:
+```sh
+make build
+make stage DESTDIR=/tmp/scribe-stage DROPIN=deploy/override.conf.example
+sudo make activate-service STAGE_DIR=/tmp/scribe-stage \
+  HEALTH_CHECK_CMD='sudo -u scribe python3 scripts/smoke-http.py'
+```
+Running `smoke-http.py` as the service user ensures the temporary Lua fixture
+directory it creates is readable by the service process. Subsequent upgrades omit
+`DROPIN`; `activate-service` (and `install-service`) preserve the existing
+`/etc/systemd/system/scribe.service.d/override.conf` untouched while validating
+the effective unit + drop-in contract (binary prefix, non-root identity,
+working directory, and filesystem restrictions) before
+reloading and restarting once. Scripts must exist on the server; its private
+`/tmp` is separate from caller `/tmp`. Use `systemctl status scribe` and
+`journalctl -u scribe` for diagnostics.
 
 Example request body (script path relative to the service working directory):
 ```json

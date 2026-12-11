@@ -5,15 +5,16 @@ After=network-online.target
 
 [Service]
 Type=simple
-User=scribe
-Group=scribe
-WorkingDirectory=/opt/scribe
+DynamicUser=yes
+StateDirectory=scribe
+WorkingDirectory=/var/lib/scribe
 ExecStart=/usr/local/bin/scribe serve --listen 127.0.0.1:8080
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=full
+ProtectSystem=strict
+ProtectHome=true
 UMask=0077
 
 [Install]
