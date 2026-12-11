@@ -21,6 +21,7 @@ import (
 	"github.com/SiriusScan/scribe"
 	"github.com/SiriusScan/scribe/adapter/pingpp"
 	"github.com/SiriusScan/scribe/capability/httpcap"
+	"github.com/SiriusScan/scribe/capability/mailcap"
 	"github.com/SiriusScan/scribe/capability/smbcap"
 	"github.com/SiriusScan/scribe/capability/sshcap"
 	"github.com/SiriusScan/scribe/capability/tcpcap"
@@ -517,6 +518,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 			"http.patch":            httpClient.PatchFunction,
 			"http.post":             httpClient.PostFunction,
 			"http.put":              httpClient.PutFunction,
+			"mail.capabilities":    mailcap.Function,
 			"smb.negotiate":         smbcap.Function,
 			"ssh.handshake":         sshcap.Function,
 			"tcp.exchange":          tcpcap.Function,
