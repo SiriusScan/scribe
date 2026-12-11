@@ -164,7 +164,10 @@ anchors, SAN hostname verification, chain order and extraneous-certificate
 checks, RFC 5280 constraint checks, ROCA RSA modulus fingerprinting, embedded
 NUL common-name detection, and local verification of any server-stapled OCSP
 response. The optional options table accepts only policy and trust configuration
-(`sni`, `expected_name`, `trust_store_id`, `trust_store_mode`, `trust_anchors_pem`).
+(`sni`, `expected_name`, `trust_store_id`, `trust_store_mode`, `trust_anchors_pem`,
+`known_shared_key_record_id`). Known shared-key records are host-owned (`Options.KnownSharedKeys`)
+and evaluated strictly against the presented leaf certificate/SPKI; callers cannot supply
+arbitrary shared-key fingerprints or provenance labels.
 
 
 HTTP callers may supply inline source with `scripts`. Each entry requires a
