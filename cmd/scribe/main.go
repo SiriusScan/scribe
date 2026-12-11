@@ -25,6 +25,7 @@ import (
 	"github.com/SiriusScan/scribe/capability/sshcap"
 	"github.com/SiriusScan/scribe/capability/tcpcap"
 	"github.com/SiriusScan/scribe/capability/tlscap"
+	"github.com/SiriusScan/scribe/capability/tlsnegcap"
 	"github.com/SiriusScan/scribe/capability/udpcap"
 	"github.com/SiriusScan/scribe/runtime/lua54"
 )
@@ -504,6 +505,10 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 	if err != nil {
 		return fail(err)
 	}
+	tlsNegClient, err := tlsnegcap.New(tlsnegcap.Options{Timeout: *timeout})
+	if err != nil {
+		return fail(err)
+	}
 	options := lua54.Options{
 		Limits: lua54.Limits{CPU: *cpu, Memory: *memory, Timeout: *timeout},
 		Functions: map[string]scribe.Function{
@@ -516,6 +521,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 			"ssh.handshake":         sshcap.Function,
 			"tcp.exchange":          tcpcap.Function,
 			"tls.certificate_chain": tlsClient.Function,
+			tlsnegcap.Name:          tlsNegClient.Function,
 			"udp.exchange":          udpcap.Function,
 		},
 	}
