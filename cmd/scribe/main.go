@@ -30,6 +30,7 @@ import (
 	"github.com/SiriusScan/scribe/capability/tlscap"
 	"github.com/SiriusScan/scribe/capability/tlsnegcap"
 	"github.com/SiriusScan/scribe/capability/udpcap"
+	"github.com/SiriusScan/scribe/capability/vmwarecap"
 	"github.com/SiriusScan/scribe/capability/xmppcap"
 	"github.com/SiriusScan/scribe/runtime/lua54"
 )
@@ -530,6 +531,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 			"tls.certificate_chain": tlsClient.Function,
 			tlsnegcap.Name:          tlsNegClient.Function,
 			"udp.exchange":          udpcap.Function,
+			"vmware.about":          vmwarecap.Function,
 			"xmpp.features":         xmppcap.Function,
 		},
 	}
