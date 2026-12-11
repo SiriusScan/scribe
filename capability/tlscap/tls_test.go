@@ -793,3 +793,111 @@ func TestHostOwnedKnownSharedKeyRecordsLeafOnlyAndInventedRecordRejected(t *test
 		t.Fatal("record without digest accepted")
 	}
 }
+
+func TestVerifiedPathsAlternateRootsAndPresentedIssuerPath(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Two distinct roots: RootA and RootB.
+	makeRoot := func(cn string, serial int64) (*x509.Certificate, *ecdsa.PrivateKey) {
+		k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		tmpl := &x509.Certificate{
+			SerialNumber:          big.NewInt(serial),
+			Subject:               pkix.Name{CommonName: cn},
+			NotBefore:             now.Add(-48 * time.Hour),
+			NotAfter:              now.Add(365 * 24 * time.Hour),
+			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+			BasicConstraintsValid: true,
+			IsCA:                  true,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, _ := x509.ParseCertificate(der)
+		return cert, k
+	}
+	rootA, rootAKey := makeRoot("Cross-Sign Root A", 10)
+	rootB, rootBKey := makeRoot("Cross-Sign Root B", 11)
+	unrelatedCA, _ := makeRoot("Unrelated Extra Distrusted CA", 12)
+
+	// Same intermediate key cross-signed by BOTH RootA and RootB!
+	intKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	makeInt := func(parent *x509.Certificate, parentKey *ecdsa.PrivateKey, serial int64) *x509.Certificate {
+		tmpl := &x509.Certificate{
+			SerialNumber:          big.NewInt(serial),
+			Subject:               pkix.Name{CommonName: "Cross-Signed Issuing CA"},
+			NotBefore:             now.Add(-24 * time.Hour),
+			NotAfter:              now.Add(180 * 24 * time.Hour),
+			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+			BasicConstraintsValid: true,
+			IsCA:                  true,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &intKey.PublicKey, parentKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, _ := x509.ParseCertificate(der)
+		return cert
+	}
+	intA := makeInt(rootA, rootAKey, 20)
+	intB := makeInt(rootB, rootBKey, 21)
+
+	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(30),
+		Subject:      pkix.Name{CommonName: "cross-signed.example.test"},
+		DNSNames:     []string{"cross-signed.example.test"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, intA, &leafKey.PublicKey, intKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Serve [leaf, intA, intB, unrelatedCA]
+	ip, port, _ := startTLSServer(t, &tls.Config{
+		Certificates: []tls.Certificate{{
+			Certificate: [][]byte{leafDER, intA.Raw, intB.Raw, unrelatedCA.Raw},
+			PrivateKey:  leafKey,
+		}},
+	})
+	client, err := New(Options{
+		Timeout:      2 * time.Second,
+		Now:          func() time.Time { return now },
+		TrustStoreID: "dual-roots",
+		RootCerts:    []*x509.Certificate{rootA, rootB},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := scribe.Target{Host: "cross-signed.example.test", IP: ip, Port: port, Protocol: "tcp", State: "open", TLS: true}
+	raw, err := client.Function(context.Background(), target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := raw.(map[string]any)["trust"].(map[string]any)
+	paths := trust["verified_paths"].([]any)
+	if len(paths) != 2 {
+		t.Fatalf("expected 2 verified alternate paths, got %d: %#v", len(paths), paths)
+	}
+	unrelatedSHA := sha256Hex(unrelatedCA.Raw)
+	anchors := map[string]bool{}
+	for _, p := range paths {
+		pm := p.(map[string]any)
+		a := pm["anchor_sha256"].(string)
+		anchors[a] = true
+		if a == unrelatedSHA {
+			t.Fatal("unrelated extra CA appeared as verified path anchor")
+		}
+	}
+	if !anchors[sha256Hex(rootA.Raw)] || !anchors[sha256Hex(rootB.Raw)] {
+		t.Fatalf("expected both rootA and rootB in verified_paths, got %v", anchors)
+	}
+	// Presented issuer path has 2 distinct signing intermediates (intA & intB) -> ambiguous!
+	if trust["presented_path_ambiguous"] != true {
+		t.Fatalf("expected presented_path_ambiguous=true for dual cross-signed intermediates, got %#v", trust)
+	}
+}
