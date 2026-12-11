@@ -26,6 +26,7 @@ import (
 	"github.com/SiriusScan/scribe/capability/smbcap"
 	"github.com/SiriusScan/scribe/capability/sshcap"
 	"github.com/SiriusScan/scribe/capability/tcpcap"
+	"github.com/SiriusScan/scribe/capability/tdscap"
 	"github.com/SiriusScan/scribe/capability/tlscap"
 	"github.com/SiriusScan/scribe/capability/tlsnegcap"
 	"github.com/SiriusScan/scribe/capability/udpcap"
@@ -525,6 +526,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 			"smb.negotiate":         smbcap.Function,
 			"ssh.handshake":         sshcap.Function,
 			"tcp.exchange":          tcpcap.Function,
+			"tds.prelogin":          tdscap.Function,
 			"tls.certificate_chain": tlsClient.Function,
 			tlsnegcap.Name:          tlsNegClient.Function,
 			"udp.exchange":          udpcap.Function,
