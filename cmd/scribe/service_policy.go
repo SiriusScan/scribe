@@ -214,8 +214,9 @@ type httpService struct {
 	invocationSlots chan struct{}
 	runCtx          context.Context
 	cancelRuns      context.CancelCauseFunc
-	runtimeFactory  runtimeFactory
-	counters        serviceCounters
+	runtimeFactory      runtimeFactory
+	targetStreamFactory func() func(context.Context) (scribe.Target, bool, error)
+	counters            serviceCounters
 
 	mu           sync.Mutex
 	shuttingDown bool

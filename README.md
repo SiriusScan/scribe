@@ -727,3 +727,20 @@ streaming or a trailer after streaming starts, while preserving JSONL schema v1
 terminal records. Standalone CLI and Go SDK limits remain per-run. See
 [engine throughput](docs/engine-throughput.md#http-service-execution-and-shutdown-budget)
 for ownership boundaries, counter logging, and conservative deployment sizing.
+
+### Opt-in terminal receipt (`evidence-jsonl`)
+
+Raw JSONL (`--format jsonl`, HTTP `application/x-ndjson`) remains the default.
+Callers that need to distinguish complete delivery from a partial HTTP 200 or
+CLI stream can opt into `--format evidence-jsonl` (or HTTP
+`Accept: application/vnd.sirius.scribe.evidence+ndjson`) with optional
+`--correlation-id TOKEN`. Scribe responds with
+`Content-Type: application/vnd.sirius.scribe.evidence+ndjson` and appends one
+bounded `schema_version: 1`, `type: "receipt"` line after the final
+Result/Event and optional `--summary` line recording `delivered_results`
+(counting each logical result once in `--events` streams), orchestration
+`outcome` (`finished`, `failed`, `cancelled`), and a sanitized `reason` enum.
+Receipt completeness describes delivery only; per-result `status` and `verdict`
+remain independent, and `scribe.DecodeEvidenceStream` rejects missing,
+duplicate, trailing, malformed, correlation-mismatched, or count-mismatched
+receipts. See [JSONL schema v1](docs/jsonl-v1.md#opt-in-evidence-export-format-evidence-jsonl).

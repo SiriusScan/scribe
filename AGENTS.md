@@ -826,3 +826,20 @@ for already-started streams. Correlated stderr counter logs must never include
 script source, submitted arguments/facts or destination identifiers. Keep
 standalone CLI and Go SDK limits per-run; Lua memory accounting is not process
 RSS. Phase 3 stays paused.
+
+Opt-in terminal evidence receipt (issue #14): `--format evidence-jsonl` (CLI/POST
+args) and HTTP `Accept: application/vnd.sirius.scribe.evidence+ndjson` negotiate
+`Content-Type: application/vnd.sirius.scribe.evidence+ndjson` and append one
+bounded `schema_version: 1`, `type: "receipt"` line after the final evidence and
+optional `--summary` record, with optional `--correlation-id`, logical
+`delivered_results` (counting `--events` triples once), `outcome`
+(`finished`/`failed`/`cancelled`), and a sanitized `reason` enum free of raw
+stderr, endpoint facts, or script content. Existing raw JSONL (`--format jsonl`,
+`application/x-ndjson`) and CLI exit codes stay unchanged. Writer errors stop
+immediately without synthesizing a receipt; zero-record runs emit a distinct
+`finished`/`zero_results` receipt. `scribe.DecodeEvidenceStream` enforces
+strict framing, single receipt, correlation/count equality, and EOF; receipt
+completeness describes delivery only and stays independent of per-result status
+and verdict. Additive API golden fixtures (`testdata/api-v1.txt`,
+`testdata/api-signatures-v1.txt`) and wire goldens
+(`testdata/receipt-v1-*.golden.jsonl`) pin the contract. Phase 3 stays paused.

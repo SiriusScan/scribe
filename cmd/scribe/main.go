@@ -71,16 +71,25 @@ type inlineScript struct {
 	Source string `json:"source"`
 }
 
+const (
+	formatJSONL         = "jsonl"
+	formatEvidenceJSONL = "evidence-jsonl"
+)
+
 type runOptions struct {
 	inline         []inlineScript
 	facts          []scribe.Target
 	hasFacts       bool
 	input          io.Reader
+	targetStream   func(context.Context) (scribe.Target, bool, error)
 	policy         *servicePolicy
 	runtimeFactory runtimeFactory
 	wrapRuntime    func(scribe.Runtime) scribe.Runtime
 	onPolicyError  func(*policyViolationError)
 	onAdmitted     func()
+	acceptEvidence bool
+	onFormat       func(mediaType string)
+	isClientCancel func() bool
 }
 
 func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
@@ -106,6 +115,8 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 	factsJSONL := flags.String("facts-jsonl", "", "stream known endpoint facts from a JSONL file; at most 65536 records of 64 KiB")
 	summary := flags.Bool("summary", false, "append a summary JSONL record")
 	events := flags.Bool("events", false, "emit schema v1 SDK lifecycle events as JSONL")
+	format := flags.String("format", formatJSONL, "output format: jsonl or evidence-jsonl (appends one terminal receipt)")
+	correlationID := flags.String("correlation-id", "", "optional caller correlation token for --format evidence-jsonl")
 	factsPath := flags.String("facts", "", "JSON array of known endpoint facts (maximum 1024)")
 	community := flags.String("snmp-community", "", "explicit SNMP v2c planner community (empty disables)")
 	strict := flags.Bool("strict-identification", false, "require declared matching product for clean verdicts")
@@ -148,6 +159,36 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		fmt.Fprintf(stderr, "scribe: %v\n", err)
 		return 1
 	}
+	explicit := make(map[string]bool)
+	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	if opts.acceptEvidence {
+		if explicit["format"] && *format != formatEvidenceJSONL {
+			return fail(fmt.Errorf("conflicting format negotiation: Accept requests %s while --format specifies %q", formatEvidenceJSONL, *format))
+		}
+		*format = formatEvidenceJSONL
+	}
+	if *format != formatJSONL && *format != formatEvidenceJSONL {
+		return fail(errors.New("--format must be jsonl or evidence-jsonl"))
+	}
+	evidenceMode := *format == formatEvidenceJSONL
+	if *correlationID != "" {
+		if !evidenceMode {
+			return fail(errors.New("--correlation-id requires --format evidence-jsonl"))
+		}
+		if err := scribe.ValidateCorrelationID(*correlationID); err != nil {
+			return fail(err)
+		}
+	}
+	if evidenceMode && (*showVersion || *listModules || *check) {
+		return fail(errors.New("--format evidence-jsonl is only supported for script execution"))
+	}
+	if opts.onFormat != nil {
+		if evidenceMode {
+			opts.onFormat(scribe.EvidenceMediaType)
+		} else {
+			opts.onFormat("application/x-ndjson")
+		}
+	}
 	if *showVersion {
 		fmt.Fprintln(stdout, buildVersion())
 		return 0
@@ -179,8 +220,6 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		return fail(errors.New("--concurrency must be between 1 and 256"))
 	}
 	if opts.policy != nil {
-		explicit := make(map[string]bool)
-		flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 		budget := runBudget{
 			concurrency:       *concurrency,
 			hostConcurrency:   *hostConcurrency,
@@ -308,12 +347,21 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		}
 		return 0
 	}
-	if (*factsJSONL != "" && *factsPath != "") || (*pingppPath != "" && (*factsPath != "" || *factsJSONL != "")) || (opts.hasFacts && (*factsPath != "" || *factsJSONL != "" || *pingppPath != "")) {
+	sources := 0
+	for _, active := range []bool{*factsPath != "", *factsJSONL != "", *pingppPath != "", opts.hasFacts, opts.targetStream != nil} {
+		if active {
+			sources++
+		}
+	}
+	if sources > 1 {
 		return fail(errors.New("choose --facts, --facts-jsonl or --pingpp-jsonl"))
 	}
 	target := scribe.Target{Host: *host, IP: *ip, Port: uint16(*port), Protocol: *protocol, Product: *product, Service: *service, State: *state, TLS: *tls}
 	targets := []scribe.Target{target}
-	var targetStream func(context.Context) (scribe.Target, bool, error)
+	targetStream := opts.targetStream
+	if targetStream != nil {
+		targets = nil
+	}
 	if *pingppPath == "-" {
 		if input == nil {
 			return fail(errors.New("--pingpp-jsonl - requires CLI stdin"))
@@ -459,30 +507,87 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		runtime = opts.wrapRuntime(runtime)
 	}
 	encoder := json.NewEncoder(stdout)
+	var (
+		writeErr         error
+		producerErr      error
+		deliveredResults int
+		failedResults    int
+	)
+	writeRecord := func(v any) error {
+		if writeErr != nil {
+			return writeErr
+		}
+		if err := encoder.Encode(v); err != nil {
+			writeErr = err
+			return err
+		}
+		return nil
+	}
 	if *events {
-		engineOpts.OnEvent = func(event scribe.Event) error { return encoder.Encode(event) }
+		engineOpts.OnEvent = func(event scribe.Event) error { return writeRecord(event) }
 	}
 	engine, err := scribe.New(engineOpts, runtime)
 	if err != nil {
 		return fail(err)
 	}
+	if targetStream != nil {
+		baseStream := targetStream
+		targetStream = func(ctx context.Context) (scribe.Target, bool, error) {
+			t, ok, err := baseStream(ctx)
+			if err != nil {
+				producerErr = err
+				return t, ok, err
+			}
+			if ok {
+				if vErr := t.Validate(); vErr != nil {
+					producerErr = vErr
+					return t, false, vErr
+				}
+			}
+			return t, ok, nil
+		}
+	}
 	counts := scribe.Summarize(nil)
 	sink := func(result scribe.Result) error {
+		if !*events {
+			if err := writeRecord(result); err != nil {
+				return err
+			}
+		}
+		deliveredResults++
+		if result.Status == scribe.Failed {
+			failedResults++
+		}
 		if *summary {
 			counts.Add(result)
 		}
-		if *events {
-			return nil
-		}
-		return encoder.Encode(result)
+		return nil
 	}
 	if targetStream != nil {
 		err = engine.RunTargetStream(ctx, idx, targetStream, sink)
 	} else {
 		err = engine.RunSelected(ctx, idx, targets, sink)
 	}
+	if writeErr != nil {
+		return fail(err)
+	}
+	// When HTTP fails before delivering any record, leave the response unstarted
+	// so the handler can return its established 4xx/5xx pre-stream status.
+	if err != nil && deliveredResults == 0 && opts.policy != nil {
+		return fail(err)
+	}
 	if *summary {
-		if encodeErr := encoder.Encode(counts); encodeErr != nil {
+		if encodeErr := writeRecord(counts); encodeErr != nil {
+			return fail(encodeErr)
+		}
+	}
+	if evidenceMode {
+		outcome, reason := classifyReceipt(ctx, err, producerErr, deliveredResults, failedResults, opts.isClientCancel)
+		receipt, receiptErr := scribe.NewReceipt(deliveredResults, outcome, reason, *correlationID)
+		if receiptErr != nil {
+			return fail(receiptErr)
+		}
+		if encodeErr := writeRecord(receipt); encodeErr != nil {
 			return fail(encodeErr)
 		}
 	}
@@ -490,6 +595,35 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		return fail(err)
 	}
 	return 0
+}
+
+func classifyReceipt(ctx context.Context, runErr, producerErr error, deliveredResults, failedResults int, isClientCancel func() bool) (scribe.ReceiptOutcome, scribe.ReceiptReason) {
+	if runErr == nil {
+		if deliveredResults == 0 {
+			return scribe.ReceiptFinished, scribe.ReceiptReasonZeroResults
+		}
+		return scribe.ReceiptFinished, scribe.ReceiptReasonCompleted
+	}
+	if ctx.Err() != nil {
+		cause := context.Cause(ctx)
+		switch {
+		case errors.Is(cause, errServiceShuttingDown):
+			return scribe.ReceiptCancelled, scribe.ReceiptReasonServiceShuttingDown
+		case errors.Is(cause, errRequestDeadlineExceeded), errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(runErr, context.DeadlineExceeded):
+			return scribe.ReceiptCancelled, scribe.ReceiptReasonDeadlineExceeded
+		case isClientCancel != nil && isClientCancel():
+			return scribe.ReceiptCancelled, scribe.ReceiptReasonClientCancelled
+		default:
+			return scribe.ReceiptCancelled, scribe.ReceiptReasonCancelled
+		}
+	}
+	if producerErr != nil {
+		return scribe.ReceiptFailed, scribe.ReceiptReasonInputError
+	}
+	if failedResults > 0 && runErr.Error() == fmt.Sprintf("%d script execution(s) failed", failedResults) {
+		return scribe.ReceiptFailed, scribe.ReceiptReasonScriptFailed
+	}
+	return scribe.ReceiptFailed, scribe.ReceiptReasonExecutionError
 }
 
 func openRegularFile(path, flagName string) (*os.File, error) {

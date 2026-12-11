@@ -1,0 +1,2 @@
+{"schema_version":1,"script_id":"fixture.lua","script_sha256":"0000000000000000000000000000000000000000000000000000000000000000","dialect":"sirius","target":{"host":"fixture.invalid"},"status":"cancelled","verdict":"unknown","output":{},"error":"context canceled","elapsed_ms":0}
+{"schema_version":1,"type":"receipt","correlation_id":"cancel-001","delivered_results":1,"outcome":"cancelled","reason":"cancelled"}
