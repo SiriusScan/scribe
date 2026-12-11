@@ -27,6 +27,9 @@ type Runtime struct {
 
 	warner Warner // Lua 5.4 introduces a warning system, implemented by this
 
+	// Go-side library state owned by this runtime only (see LibState).
+	libState map[any]any
+
 	// This has an almost empty implementation when the noquotas build tag is
 	// set.  It should allow the compiler to compile away almost all runtime
 	// context manager methods.
