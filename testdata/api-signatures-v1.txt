@@ -15,6 +15,46 @@
 )
 
 .: const (
+	ReceiptFinished ReceiptOutcome = "finished"
+
+	ReceiptFailed ReceiptOutcome = "failed"
+
+	ReceiptCancelled ReceiptOutcome = "cancelled"
+)
+
+.: const (
+	ReceiptReasonCompleted ReceiptReason = "completed"
+
+	ReceiptReasonZeroResults ReceiptReason = "zero_results"
+
+	ReceiptReasonScriptFailed ReceiptReason = "script_failed"
+
+	ReceiptReasonInputError ReceiptReason = "input_error"
+
+	ReceiptReasonExecutionError ReceiptReason = "execution_error"
+
+	ReceiptReasonCancelled ReceiptReason = "cancelled"
+
+	ReceiptReasonDeadlineExceeded ReceiptReason = "deadline_exceeded"
+
+	ReceiptReasonServiceShuttingDown ReceiptReason = "service_shutting_down"
+
+	ReceiptReasonClientCancelled ReceiptReason = "client_cancelled"
+)
+
+.: const (
+	ReceiptSchemaVersion = 1
+
+	ReceiptRecordType = "receipt"
+
+	EvidenceMediaType = "application/vnd.sirius.scribe.evidence+ndjson"
+
+	MaxCorrelationIDBytes = 128
+
+	MaxReceiptRecordBytes = 4096
+)
+
+.: const (
 	Sirius Dialect = "sirius"
 
 	NSE Dialect = "nse"
@@ -48,11 +88,19 @@
 
 .: func (idx *Index) Select(t Target) []Script
 
+.: func (r Receipt) Validate() error
+
 .: func (s *Summary) Add(r Result)
+
+.: func (s EvidenceStream) Complete() bool
+
+.: func (s EvidenceStream) LogicalResults() int
 
 .: func (t Target) Validate() error
 
 .: func CheckIdentification(s Script) error
+
+.: func DecodeEvidenceStream(r io.Reader, expectedCorrelationID string) (EvidenceStream, error)
 
 .: func Deduplicate(results []Result) []Result
 
@@ -62,7 +110,11 @@
 
 .: func NewIndex(scripts []Script) (*Index, error)
 
+.: func NewReceipt(deliveredResults int, outcome ReceiptOutcome, reason ReceiptReason, correlationID string) (Receipt, error)
+
 .: func Summarize(results []Result) Summary
+
+.: func ValidateCorrelationID(id string) error
 
 .: func Version() VersionInfo
 
@@ -82,6 +134,13 @@
 	Type string `json:"type"`
 
 	Result Result `json:"result"`
+}
+
+.: type EvidenceStream struct {
+	Results []Result
+	Events  []Event
+	Summary *Summary
+	Receipt Receipt
 }
 
 .: type Finding struct {
@@ -219,6 +278,24 @@
 	SkipReason string `json:"skip_reason,omitempty"`
 }
 
+.: type Receipt struct {
+	SchemaVersion int `json:"schema_version"`
+
+	Type string `json:"type"`
+
+	CorrelationID string `json:"correlation_id,omitempty"`
+
+	DeliveredResults int `json:"delivered_results"`
+
+	Outcome ReceiptOutcome `json:"outcome"`
+
+	Reason ReceiptReason `json:"reason"`
+}
+
+.: type ReceiptOutcome string
+
+.: type ReceiptReason string
+
 .: type Result struct {
 	PlannerMiss bool `json:"planner_miss,omitempty"`
 
@@ -330,6 +407,22 @@
 
 	Modified bool
 }
+
+.: var (
+	ErrMalformedStream = errors.New("malformed evidence stream")
+
+	ErrMalformedReceipt = errors.New("malformed terminal receipt")
+
+	ErrMissingReceipt = errors.New("missing terminal receipt")
+
+	ErrDuplicateReceipt = errors.New("duplicate terminal receipt")
+
+	ErrTrailingRecord = errors.New("trailing record after terminal receipt")
+
+	ErrCorrelationMismatch = errors.New("receipt correlation_id mismatch")
+
+	ErrCountMismatch = errors.New("receipt delivered_results count mismatch")
+)
 
 .: var BuildCommit string
 

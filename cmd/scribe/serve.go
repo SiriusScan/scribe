@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/SiriusScan/scribe"
@@ -82,18 +84,26 @@ func (s *httpService) handler() http.Handler {
 		}
 
 		// Buffer only enough to identify pre-execution failures; results stream as JSONL.
-		out := &resultWriter{w: w}
+		out := &resultWriter{w: w, contentType: "application/x-ndjson"}
 		var diagnostics bytes.Buffer
 		var policyErr *policyViolationError
+		var targetStream func(context.Context) (scribe.Target, bool, error)
+		if s.targetStreamFactory != nil {
+			targetStream = s.targetStreamFactory()
+		}
 		code := runWithOptions(reqCtx, request.Args, runOptions{
 			inline:         request.Scripts,
 			facts:          request.Facts,
 			hasFacts:       request.Facts != nil,
+			targetStream:   targetStream,
 			policy:         &s.policy,
 			runtimeFactory: s.runtimeFactory,
 			wrapRuntime:    s.wrapRuntime,
 			onPolicyError:  func(err *policyViolationError) { policyErr = err },
 			onAdmitted:     func() { s.counters.Admissions.Add(1) },
+			acceptEvidence: acceptsEvidenceJSONL(r.Header.Get("Accept")),
+			onFormat:       func(mediaType string) { out.contentType = mediaType },
+			isClientCancel: func() bool { return r.Context().Err() != nil },
 		}, out, &diagnostics)
 
 		if policyErr != nil {
@@ -156,22 +166,62 @@ func (s *httpService) handleContextEnd(w http.ResponseWriter, r *http.Request, r
 }
 
 type resultWriter struct {
-	w       http.ResponseWriter
-	started bool
+	w           http.ResponseWriter
+	contentType string
+	started     bool
 }
 
 func (w *resultWriter) Write(p []byte) (int, error) {
 	if !w.started {
-		w.w.Header().Set("Content-Type", "application/x-ndjson")
+		ct := w.contentType
+		if ct == "" {
+			ct = "application/x-ndjson"
+		}
+		w.w.Header().Set("Content-Type", ct)
 		w.w.Header().Add("Trailer", serviceReasonHeader)
 		w.w.WriteHeader(http.StatusOK)
 		w.started = true
 	}
 	n, err := w.w.Write(p)
-	if f, ok := w.w.(http.Flusher); ok {
-		f.Flush()
+	if err != nil {
+		return n, err
 	}
-	return n, err
+	if err := http.NewResponseController(w.w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return n, err
+	}
+	return n, nil
+}
+
+func acceptsEvidenceJSONL(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		mediaType, params, _ := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(mediaType), scribe.EvidenceMediaType) {
+			continue
+		}
+		if hasZeroQuality(params) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func hasZeroQuality(params string) bool {
+	for _, param := range strings.Split(params, ";") {
+		k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
+			continue
+		}
+		q, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err == nil && q <= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func serve(ctx context.Context, args []string, stderr io.Writer) int {

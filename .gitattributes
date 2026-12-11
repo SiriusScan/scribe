@@ -2,6 +2,7 @@
 testdata/api-v1.txt text eol=lf
 testdata/api-signatures-v1.txt text eol=lf
 testdata/events-v1.golden.json text eol=lf
+testdata/receipt-v1-*.golden.jsonl text eol=lf
 testdata/sirius/*.lua text eol=lf
 adapter/pingpp/testdata/*.jsonl text eol=lf
 
