@@ -138,7 +138,7 @@ families, including TLS-marked endpoints. TLS alone never identifies a product.
 The ping++ emitter remains a follow-up; use the pinned Scribe adapter fixtures.
 Phase 3 remains paused.
 
-The optional real emitter acceptance uses PINGPP_REPO (default local nested checkout), cmd/pingpp-scan at pingpp commit 2c397a1. It verifies TCP observations through the adapter, not execution or workflow persistence. Phase 3 remains paused.
+The optional real emitter acceptance requires explicit `PINGPP_REPO` opt-in (no default local checkout) pointing to a clean `cmd/pingpp-scan` checkout at pingpp commit `24ac3f261cfeee2576b95b82e81231671a730885`. It verifies TCP observations through the adapter, not execution or workflow persistence. Phase 3 remains paused.
 
 v1.4.0 local cancellation/persistence acceptance uses a fake consumer JSONL report
 store, requires all active/queued terminal records after cooperative cancellation,
@@ -850,3 +850,16 @@ directories before mutating live paths, performs one `daemon-reload` and one
 failure while reporting failed step and version/commit. Offline packaging tests in
 `internal/deploy/packaging_test.go` run without sudo, network, or live service
 changes. Phase 3 stays paused.
+
+ping++ producer provenance and CI fixture verification (issue #8): checked-in
+inert `pingpp.scan/v1` fixtures under `adapter/pingpp/testdata/` (`scan.jsonl`,
+`prototype-emitter.jsonl`, `truncated.jsonl`) are the portable decoder
+conformance path verified in default CI without external checkouts. The README
+compatibility matrix tracks parser compatibility, prototype availability, and
+Sirius release support separately across the Sirius pin (`9508a16c`), default
+branch (`a6e4289c`), PR #1 (`ff408590`), and prototype branch (`24ac3f26`).
+Opt-in external emitter tests (`adapter/pingpp`, `cmd/scribe`) share
+`internal/pingpprepo.Require`: unset `PINGPP_REPO` skips with an explicit
+reason; invalid path, wrong revision, or missing `cmd/pingpp-scan/main.go`
+fails clearly. Native Sirius engine release integration remains unadvertised
+until a tested release carries a producer. Phase 3 stays paused.

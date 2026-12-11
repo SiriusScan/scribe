@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SiriusScan/scribe/internal/pingpprepo"
 )
 
 func TestFactsBatch(t *testing.T) {
@@ -60,16 +62,23 @@ func TestPingppSelection(t *testing.T) {
 	if code := run(context.Background(), args, &out, &diagnostics); code == 0 {
 		t.Fatal("mixed input accepted")
 	}
+
+	// Verify inert prototype-emitter shape fixture (no service claims) executes with unknown verdict,
+	// and truncated trailing stream exits non-zero.
+	out.Reset()
+	diagnostics.Reset()
+	if code := run(context.Background(), []string{"--dialect", "sirius", "--script", script, "--pingpp-jsonl", "../../adapter/pingpp/testdata/prototype-emitter.jsonl"}, &out, &diagnostics); code != 0 || strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), `"status":"completed"`) || !strings.Contains(out.String(), `"verdict":"unknown"`) || !strings.Contains(out.String(), `"port":8080`) {
+		t.Fatalf("prototype fixture: code=%d out=%s diag=%s", code, &out, &diagnostics)
+	}
+	out.Reset()
+	diagnostics.Reset()
+	if code := run(context.Background(), []string{"--dialect", "sirius", "--script", script, "--pingpp-jsonl", "../../adapter/pingpp/testdata/truncated.jsonl"}, &out, &diagnostics); code == 0 {
+		t.Fatalf("truncated fixture unexpectedly succeeded: out=%s diag=%s", &out, &diagnostics)
+	}
 }
 
 func TestRealEmitterExecution(t *testing.T) {
-	repo := os.Getenv("PINGPP_REPO")
-	if repo == "" {
-		t.Skip("set PINGPP_REPO to enable the external ping++ emitter integration")
-	}
-	if _, err := os.Stat(filepath.Join(repo, "cmd/pingpp-scan/main.go")); err != nil {
-		t.Fatalf("PINGPP_REPO must point to a ping++ checkout: %v", err)
-	}
+	repo := pingpprepo.Require(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

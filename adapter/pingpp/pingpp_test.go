@@ -27,6 +27,85 @@ func TestReader(t *testing.T) {
 		t.Fatalf("end: %v %v", ok, err)
 	}
 }
+
+func TestFixtureConformance(t *testing.T) {
+	cases := []struct {
+		name      string
+		fixture   string
+		want      []scribe.Target
+		wantErrAt bool
+	}{
+		{
+			name:    "schema claims fixture",
+			fixture: "testdata/scan.jsonl",
+			want: []scribe.Target{{
+				Host:       "192.0.2.1",
+				IP:         "192.0.2.1",
+				Port:       443,
+				Protocol:   "tcp",
+				State:      "open",
+				Service:    "http",
+				Product:    "nginx",
+				Version:    "1.24",
+				TLS:        true,
+				Confidence: 0.8,
+			}},
+		},
+		{
+			name:    "prototype emitter shape fixture",
+			fixture: "testdata/prototype-emitter.jsonl",
+			want: []scribe.Target{{
+				Host:     "192.0.2.1",
+				IP:       "192.0.2.1",
+				Port:     8080,
+				Protocol: "tcp",
+				State:    "open",
+			}},
+		},
+		{
+			name:    "truncated trailing document",
+			fixture: "testdata/truncated.jsonl",
+			want: []scribe.Target{{
+				Host:     "192.0.2.1",
+				IP:       "192.0.2.1",
+				Port:     8080,
+				Protocol: "tcp",
+				State:    "open",
+			}},
+			wantErrAt: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := os.Open(tc.fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			r := NewReader(f)
+			var got []scribe.Target
+			var streamErr error
+			for {
+				target, ok, err := r.Next(context.Background())
+				if err != nil {
+					streamErr = err
+					break
+				}
+				if !ok {
+					break
+				}
+				got = append(got, target)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("targets=%+v, want %+v", got, tc.want)
+			}
+			if (streamErr != nil) != tc.wantErrAt {
+				t.Fatalf("err=%v, wantErr=%v", streamErr, tc.wantErrAt)
+			}
+		})
+	}
+}
 func TestConservativeFacts(t *testing.T) {
 	data, err := os.ReadFile("testdata/scan.jsonl")
 	if err != nil {

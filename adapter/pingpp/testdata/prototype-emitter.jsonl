@@ -1,0 +1,2 @@
+{"asset":{"endpoints":[{"address":"192.0.2.1","execution":"attempted","port":8080,"state":"open","transport":"tcp"}]},"schema_version":"pingpp.scan/v1"}
+{"asset":{"endpoints":[{"address":"192.0.2.1","execution":"attempted","port":8081,"state":"unknown","transport":"tcp"}]},"schema_version":"pingpp.scan/v1"}
