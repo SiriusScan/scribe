@@ -487,6 +487,47 @@ shared context-bounded five-second deadline remain intact. This extends bounded
 raw protocol execution without discovery or retries. Local socket evidence is
 separate from live consumer persistence acceptance. Phase 3 stays paused.
 
+## Binary TCP and UDP exchanges
+
+Pass `{encoding = "hex"}` as the last argument to exchange binary data. The option
+table accepts only the `encoding` key with the string value `"hex"`. Supply hex as
+an even number of ASCII digits in upper or lower case, with no spaces or `0x`
+prefix. Replies use lowercase hex in `data_hex`. Calls without the option
+continue to use the text API.
+
+```lua
+local opts = {encoding = "hex"}
+local tcp = sirius.call("tcp.exchange", "0080FF", 3, opts)
+local session = sirius.call("tcp.exchange", {{"0080FF", 0}, {"", "0D0A"}}, opts)
+local udp = sirius.call("udp.exchange", "0080FF", nil, opts)
+local batch = sirius.call("udp.exchange", {"0080FF", ""}, 512, opts)
+```
+
+For a single TCP exchange, pass a payload and framing selector before the options.
+Use `nil` for one read, `-1` to read until EOF, `0` to write without reading,
+or a positive integer for an exact byte count. A hex string selector reads
+through the decoded delimiter, including it in the reply. The delimiter must
+decode to 1–256 bytes. In a session of 1–16 steps, each step can omit its framing
+selector. An empty TCP payload sends no bytes. Single exchanges return
+`{data_hex = string, eof = boolean}`. Sessions return the same fields in each
+entry of `replies`. When the target uses verified TLS, both forms include
+top-level `tls` metadata.
+
+For UDP, pass one hex payload or an array of 1–16 payloads, then a reply ceiling
+of 1–65,507 bytes or `nil` for the default. A single exchange returns
+`{data_hex = string}`. A batch returns an ordered array of those replies. An
+empty hex payload sends an empty datagram, and an empty reply has `data_hex = ""`.
+
+TCP payloads and replies are limited to 65,536 decoded bytes per step, and UDP
+payloads and replies are limited to 65,507 decoded bytes per datagram. Each call
+also has a 448 KiB decoded outbound budget, including TCP delimiters, and a
+448 KiB decoded reply budget. Scribe validates the full plan and the sum of
+explicit TCP exact reads or UDP reply ceilings before dialing. Each read is
+bounded by the remaining reply budget. A timeout, cancellation, framing failure,
+or overflow fails the entire call. TCP default framing reads one chunk. Use
+explicit framing when a reply spans multiple reads.
+
+
 
 v1.71.0 requires each selection metadata declaration to contain exactly one JSON
 value; trailing objects, values and malformed text fail index construction.
