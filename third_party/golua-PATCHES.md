@@ -61,6 +61,9 @@ does not claim to run the entire upstream Lua test suite.
    interface hashing, float zero and equal-closure hashing, and actual Lua table
    growth/lookups with integer, float, Boolean, short/long string, table, and
    function keys.
+5. The Lua pattern builder reserves up to 16 item slots on first emission,
+   bounded by the remaining pattern bytes. Matching and quota accounting use
+   the same emitted instructions.
 
 No parser, compiler, scheduler, quota implementation, or library behavior is
 otherwise changed. Upstream still uses unsafe representations elsewhere; removing

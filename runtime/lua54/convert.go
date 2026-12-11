@@ -276,8 +276,11 @@ func nativeOutput(ctx context.Context, vm *rt.Runtime, value rt.Value) (scribe.O
 		if !ok || len(findings) > MaxFindings {
 			return scribe.Output{}, errors.New("findings must be an array with at most 256 entries")
 		}
-		seen := make(map[string]bool)
-		for _, item := range findings {
+		if len(findings) > 0 {
+			output.Findings = make([]scribe.Finding, len(findings))
+		}
+		seen := make(map[string]bool, len(findings))
+		for i, item := range findings {
 			finding, err := parseFinding(item)
 			if err != nil {
 				return scribe.Output{}, err
@@ -286,7 +289,7 @@ func nativeOutput(ctx context.Context, vm *rt.Runtime, value rt.Value) (scribe.O
 				return scribe.Output{}, fmt.Errorf("duplicate finding ID %q", finding.ID)
 			}
 			seen[finding.ID] = true
-			output.Findings = append(output.Findings, finding)
+			output.Findings[i] = finding
 		}
 	}
 	if output.Verdict == scribe.NotVulnerable && len(output.Findings) > 0 {
@@ -344,12 +347,15 @@ func parseFinding(value any) (scribe.Finding, error) {
 		if !ok || len(items) > 64 {
 			return finding, errors.New("finding references must be an array with at most 64 strings")
 		}
-		for _, item := range items {
+		if len(items) > 0 {
+			finding.References = make([]string, len(items))
+		}
+		for i, item := range items {
 			reference, ok := item.(string)
 			if !ok {
 				return finding, errors.New("finding references must be strings")
 			}
-			finding.References = append(finding.References, reference)
+			finding.References[i] = reference
 		}
 	}
 	if metadata, exists := object["metadata"]; exists {

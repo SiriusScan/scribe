@@ -277,3 +277,22 @@ func TestNSEUnsupportedSurface(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyFindingAndReferenceArrays(t *testing.T) {
+	r := native(t, Options{})
+	for _, tc := range []struct {
+		source string
+		count  int
+	}{
+		{`return {api_version=1,action=function() return {findings={}} end}`, 0},
+		{`return {api_version=1,action=function() return {findings={{id="a",title="A",severity="info",references={}}}} end}`, 1},
+	} {
+		out, err := r.Execute(context.Background(), task(scribe.Sirius, tc.source))
+		if err != nil || len(out.Findings) != tc.count {
+			t.Fatalf("findings=%d err=%v", len(out.Findings), err)
+		}
+		if tc.count == 0 && out.Findings != nil || tc.count == 1 && out.Findings[0].References != nil {
+			t.Fatal("empty lists should retain their nil Go representation")
+		}
+	}
+}
