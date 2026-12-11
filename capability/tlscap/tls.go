@@ -517,6 +517,7 @@ func evaluateChainState(state tls.ConnectionState, observedAt time.Time, sni, ex
 	obsComplete := !truncated && obsUnix > 0
 
 	trustInfo, verifiedChains, verifyErr := evaluateTrust(certs, observedAt, trustCfg)
+	presentedPath, presentedAmbiguous := evaluatePresentedIssuerPath(certs)
 	nameInfo := evaluateName(leaf, expectedName)
 	orderInfo := evaluateChainOrder(certs)
 	extraInfo := evaluateExtraCerts(certs, trustInfo.pathTrusted, verifiedChains)
@@ -553,6 +554,9 @@ func evaluateChainState(state tls.ConnectionState, observedAt time.Time, sni, ex
 			"verified_anchor_sha256":      trustInfo.verifiedAnchorSHA256,
 			"verified_anchor_spki_sha256": trustInfo.verifiedAnchorSPKISHA256,
 			"verified_chain_positions":    trustInfo.verifiedPositions,
+			"verified_paths":              trustInfo.verifiedPaths,
+			"presented_issuer_path":       presentedPath,
+			"presented_path_ambiguous":    presentedAmbiguous,
 		},
 		"name_check":       nameInfo,
 		"chain_order":      orderInfo,
@@ -649,10 +653,11 @@ type trustEvalResult struct {
 	verifiedAnchorSHA256     string
 	verifiedAnchorSPKISHA256 string
 	verifiedPositions        []any
+	verifiedPaths            []any
 }
 
 func evaluateTrust(certs []*x509.Certificate, observedAt time.Time, trustCfg trustStoreConfig) (trustEvalResult, [][]*x509.Certificate, error) {
-	res := trustEvalResult{verifiedPositions: []any{}}
+	res := trustEvalResult{verifiedPositions: []any{}, verifiedPaths: []any{}}
 	if !trustCfg.available || trustCfg.roots == nil {
 		return res, nil, nil
 	}
@@ -707,6 +712,7 @@ func evaluateTrust(certs []*x509.Certificate, observedAt time.Time, trustCfg tru
 		res.verifiedAnchorSHA256 = sha256Hex(anchor.Raw)
 		res.verifiedAnchorSPKISHA256 = sha256Hex(anchor.RawSubjectPublicKeyInfo)
 		res.verifiedPositions = collectVerifiedPositions(certs, chains)
+		res.verifiedPaths = collectVerifiedPaths(certs, chains)
 		return res, chains, nil
 	}
 
@@ -758,6 +764,107 @@ func collectVerifiedPositions(certs []*x509.Certificate, chains [][]*x509.Certif
 		}
 	}
 	return positions
+}
+
+// collectVerifiedPaths returns bounded issuer/anchor summaries for every verified
+// path returned by x509.Verify (up to 8 paths) so callers can detect alternate
+// valid non-distrusted paths and never confuse extraneous presented certs with
+// actual certification-path members.
+func collectVerifiedPaths(certs []*x509.Certificate, chains [][]*x509.Certificate) []any {
+	limit := len(chains)
+	if limit > 8 {
+		limit = 8
+	}
+	out := make([]any, 0, limit)
+	for _, chain := range chains[:limit] {
+		if len(chain) == 0 {
+			continue
+		}
+		anchor := chain[len(chain)-1]
+		issuers := make([]any, 0, len(chain))
+		start := 1
+		if len(chain) == 1 {
+			// Single-cert self-signed trust anchor.
+			start = 0
+		}
+		for idx := start; idx < len(chain); idx++ {
+			member := chain[idx]
+			pos := findCertPosition(certs, member)
+			if pos < 0 {
+				pos = len(certs)
+			}
+			issuers = append(issuers, map[string]any{
+				"chain_position": int64(pos),
+				"sha256":         sha256Hex(member.Raw),
+				"spki_sha256":    sha256Hex(member.RawSubjectPublicKeyInfo),
+			})
+		}
+		out = append(out, map[string]any{
+			"anchor_sha256":      sha256Hex(anchor.Raw),
+			"anchor_spki_sha256": sha256Hex(anchor.RawSubjectPublicKeyInfo),
+			"issuers":            issuers,
+		})
+	}
+	return out
+}
+
+// evaluatePresentedIssuerPath walks cryptographically verified parent signatures
+// strictly upward from certs[0] (the leaf) within the presented chain. Any
+// unrelated extra cert is excluded; if multiple distinct presented certs sign
+// the same child, ambiguous is returned as true so distrust attribution is withheld.
+func evaluatePresentedIssuerPath(certs []*x509.Certificate) ([]any, bool) {
+	if len(certs) == 0 {
+		return []any{}, false
+	}
+	leaf := certs[0]
+	if isSelfSigned(leaf) {
+		return []any{map[string]any{
+			"chain_position": int64(0),
+			"sha256":         sha256Hex(leaf.Raw),
+			"spki_sha256":    sha256Hex(leaf.RawSubjectPublicKeyInfo),
+		}}, false
+	}
+	visited := map[int]bool{0: true}
+	var path []any
+	cur := leaf
+	for step := 0; step < len(certs); step++ {
+		if isSelfSigned(cur) {
+			break
+		}
+		var matches []int
+		seenRaw := map[string]bool{}
+		for i := 1; i < len(certs); i++ {
+			if visited[i] {
+				continue
+			}
+			cand := certs[i]
+			if bytes.Equal(cur.RawIssuer, cand.RawSubject) && verifyRawSignature(cur, cand) {
+				if !seenRaw[string(cand.Raw)] {
+					seenRaw[string(cand.Raw)] = true
+					matches = append(matches, i)
+				}
+			}
+		}
+		if len(matches) == 0 {
+			break
+		}
+		if len(matches) > 1 {
+			return []any{}, true
+		}
+		idx := matches[0]
+		visited[idx] = true
+		parent := certs[idx]
+		path = append(path, map[string]any{
+			"chain_position": int64(idx),
+			"sha256":         sha256Hex(parent.Raw),
+			"spki_sha256":    sha256Hex(parent.RawSubjectPublicKeyInfo),
+		})
+		cur = parent
+	}
+	if path == nil {
+		path = []any{}
+	}
+	return path, false
 }
 
 func evaluateName(leaf *x509.Certificate, expectedName string) map[string]any {
