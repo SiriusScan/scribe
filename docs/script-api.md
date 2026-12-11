@@ -135,6 +135,20 @@ completed (action returned successfully), skipped (rule did not match), and
 error (execution failed, including unsupported APIs). Errors, skips, and NSE
 output always have unknown verdicts. Completed alone does not establish health.
 
+### Mail capabilities
+
+The CLI registers `sirius.call("mail.capabilities")`. Embedders register
+`mailcap.Function` (or `mailcap.New(options)`) under that name. The capability
+opens one bounded TCP connection to the selected endpoint (with TLS when
+`Target.TLS` is true), reads the live server greeting, issues at most one
+unauthenticated capability command (`EHLO`, `A001 CAPABILITY`, or `CAPA`) and
+closes cleanly without logging in or sending mail. It returns structured fields
+(`protocol`, `encrypted`, `greeting_ok`, `capabilities_complete`,
+`upgrade_offered`, `login_disabled`, `password_mechanisms`, `auth_mechanisms`,
+`capability_count`, `bytes_received`, `observed_at_unix`, and optional
+`reply_code`, `failure_reason`, `tls_verified`, `tls_version`) without exposing
+raw banners or replies.
+
 ### Raw TCP and TLS
 
 The CLI registers `sirius.call("tcp.exchange", payload)`. Embedders register
