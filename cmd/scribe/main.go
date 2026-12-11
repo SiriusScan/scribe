@@ -21,6 +21,7 @@ import (
 	"github.com/SiriusScan/scribe/adapter/pingpp"
 	"github.com/SiriusScan/scribe/capability/httpcap"
 	"github.com/SiriusScan/scribe/capability/tcpcap"
+	"github.com/SiriusScan/scribe/capability/tlscap"
 	"github.com/SiriusScan/scribe/capability/udpcap"
 	"github.com/SiriusScan/scribe/runtime/lua54"
 )
@@ -439,9 +440,13 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		return fail(err)
 	}
 	defer httpClient.Close()
+	tlsClient, err := tlscap.New(tlscap.Options{Timeout: *timeout})
+	if err != nil {
+		return fail(err)
+	}
 	options := lua54.Options{
 		Limits:    lua54.Limits{CPU: *cpu, Memory: *memory, Timeout: *timeout},
-		Functions: map[string]scribe.Function{"http.get": httpClient.Function, "http.head": httpClient.HeadFunction, "http.post": httpClient.PostFunction, "http.put": httpClient.PutFunction, "http.patch": httpClient.PatchFunction, "tcp.exchange": tcpcap.Function, "udp.exchange": udpcap.Function},
+		Functions: map[string]scribe.Function{"http.get": httpClient.Function, "http.head": httpClient.HeadFunction, "http.post": httpClient.PostFunction, "http.put": httpClient.PutFunction, "http.patch": httpClient.PatchFunction, "tcp.exchange": tcpcap.Function, "tls.certificate_chain": tlsClient.Function, "udp.exchange": udpcap.Function},
 	}
 	var runtime scribe.Runtime
 	if opts.runtimeFactory != nil {

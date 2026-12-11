@@ -152,6 +152,20 @@ version, cipher_suite, subject, issuer, not_before and not_after for the leaf
 certificate. Verification failures are errors. There is no insecure TLS mode,
 persistent socket handle, or NSE socket emulation.
 
+### TLS certificate-chain inspection
+
+The CLI also registers `sirius.call("tls.certificate_chain", options)` via
+`capability/tlscap`. Each call dials the task's explicit TCP endpoint, performs
+one ordinary TLS handshake (without sending application data or making remote
+AIA, CRL, or OCSP requests), and returns bounded, locally evaluated X.509 facts:
+leaf and presented-chain metadata (up to 16 certificates), observation clock,
+local path-trust validation against the system root store or explicit PEM trust
+anchors, SAN hostname verification, chain order and extraneous-certificate
+checks, RFC 5280 constraint checks, ROCA RSA modulus fingerprinting, embedded
+NUL common-name detection, and local verification of any server-stapled OCSP
+response. The optional options table accepts only policy and trust configuration
+(`sni`, `expected_name`, `trust_store_id`, `trust_store_mode`, `trust_anchors_pem`).
+
 
 HTTP callers may supply inline source with `scripts`. Each entry requires a
 nonempty `id` and `source`; `--script` is optional when inline scripts are
