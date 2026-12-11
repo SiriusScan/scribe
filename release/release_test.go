@@ -192,6 +192,62 @@ func TestRuleValidationRejectsInvalidSpecs(t *testing.T) {
 			t.Errorf("case %d unexpectedly compiled", i)
 		}
 	}
+	for _, badDate := range []string{"2026-02-30", "2026-4-14", "2026/04/14", "not-a-date"} {
+		if _, err := CompileRules([]Rule{{ID: "bad-date", Ranges: []Range{{Exact: "1.28.3"}}, EndOfSupportDate: badDate}}, SchemeNGINXOSS); err == nil {
+			t.Errorf("invalid end_of_support_date %q unexpectedly compiled", badDate)
+		}
+	}
+}
+
+func TestNGINXOSSSchemeAndLifecycleDateBoundaries(t *testing.T) {
+	stable, err := Parse("1.30.9", SchemeNGINXOSS)
+	if err != nil || stable.Branch != "1.30" || stable.BranchClass != "stable" {
+		t.Fatalf("stable = %+v, err=%v", stable, err)
+	}
+	mainline, err := Parse("1.31.11", SchemeNGINXOSS)
+	if err != nil || mainline.Branch != "1.31" || mainline.BranchClass != "mainline" {
+		t.Fatalf("mainline = %+v, err=%v", mainline, err)
+	}
+	if _, err := Parse("1.28", SchemeNGINXOSS); err == nil {
+		t.Fatal("truncated nginx version must fail")
+	}
+
+	rules := []Rule{{
+		ID:               "nginx-1.28-eol",
+		Branch:           "1.28",
+		Ranges:           []Range{{Min: "1.28.0", Max: "1.28.3"}},
+		EndOfSupportDate: "2026-04-14",
+	}}
+	for _, tc := range []struct {
+		name        string
+		evaluatedAt string
+		pubDate     string
+		wantOutcome Outcome
+		wantReason  string
+	}{
+		{"missing clock", "", "2026-03-24", OutcomeUnknown, "missing_clock"},
+		{"non-UTC clock", "2026-04-15T12:00:00+02:00", "2026-03-24", OutcomeUnknown, "invalid_clock"},
+		{"malformed clock", "2026-04-15", "2026-03-24", OutcomeUnknown, "invalid_clock"},
+		{"clock before release publication", "2026-03-23T23:59:59Z", "2026-03-24", OutcomeUnknown, "clock_before_release"},
+		{"before EOL cutoff", "2026-04-13T23:59:59Z", "2026-03-24", OutcomeNotMatched, "before_end_of_support"},
+		{"on exact EOL cutoff day", "2026-04-14T12:00:00Z", "2026-03-24", OutcomeUnknown, "on_end_of_support_boundary"},
+		{"strictly after EOL cutoff", "2026-04-15T00:00:00Z", "2026-03-24", OutcomeMatched, "past_end_of_support"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := MatchRules("1.28.3", rules, MatchOptions{
+				Scheme:               SchemeNGINXOSS,
+				EvaluatedAt:          tc.evaluatedAt,
+				ReleasePublishedDate: tc.pubDate,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := res.Results[0]
+			if got.Outcome != tc.wantOutcome || got.Reason != tc.wantReason {
+				t.Fatalf("got %+v, want outcome=%s reason=%s", got, tc.wantOutcome, tc.wantReason)
+			}
+		})
+	}
 }
 
 func indexResults(results []RuleMatch) map[string]RuleMatch {

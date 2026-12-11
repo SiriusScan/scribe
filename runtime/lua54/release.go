@@ -177,6 +177,12 @@ func decodeRules(raw any) ([]release.Rule, error) {
 					return nil, fmt.Errorf("rule %d: has_unverified_prerequisites must be a boolean", i+1)
 				}
 				r.HasUnverifiedPrereqs = b
+			case "end_of_support_date":
+				s, ok := v.(string)
+				if !ok {
+					return nil, fmt.Errorf("rule %d: end_of_support_date must be a string", i+1)
+				}
+				r.EndOfSupportDate = s
 			case "ranges":
 				ranges, err := decodeRanges(v)
 				if err != nil {
@@ -284,6 +290,18 @@ func decodeMatchOptions(raw any) (release.MatchOptions, error) {
 				return release.MatchOptions{}, errors.New("backport_risk must be a boolean")
 			}
 			opts.BackportRisk = b
+		case "evaluated_at":
+			s, ok := v.(string)
+			if !ok {
+				return release.MatchOptions{}, errors.New("evaluated_at must be a string")
+			}
+			opts.EvaluatedAt = s
+		case "release_published_date":
+			s, ok := v.(string)
+			if !ok {
+				return release.MatchOptions{}, errors.New("release_published_date must be a string")
+			}
+			opts.ReleasePublishedDate = s
 		default:
 			return release.MatchOptions{}, fmt.Errorf("unknown option %q", k)
 		}
