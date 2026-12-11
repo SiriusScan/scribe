@@ -152,6 +152,23 @@ version, cipher_suite, subject, issuer, not_before and not_after for the leaf
 certificate. Verification failures are errors. There is no insecure TLS mode,
 persistent socket handle, or NSE socket emulation.
 
+### Single-handshake TLS protocol negotiation
+
+The CLI registers `sirius.call("tls.negotiation", options)` backed by
+`capability/tlsnegcap`. Embedders register `tlsnegcap.Function` or a client
+built with `tlsnegcap.New(tlsnegcap.Options{...})`. It requires an explicit TLS
+TCP target (`Target.Protocol == "tcp"`, `Target.Port > 0`, `Target.TLS == true`)
+and accepts at most one options map with an optional DNS `sni`; unknown or
+forged options are rejected before dialing. Each call performs one ordinary
+standard-library `crypto/tls` handshake advertising TLS 1.0 through TLS 1.3
+with default standard-library cipher suites (no fallback enumeration, SSLv2/SSLv3,
+renegotiation probing, or forced weak suites), closes immediately without
+sending application data, and returns bounded negotiated-protocol fields
+(`observation_complete`, `observed_at_unix`, `protocol`, `tls_version`,
+`tls_version_code`, `suite`, `cipher_suite`, `cipher_suite_code`, `bulk_cipher`,
+`block_bits`, `effective_key_bits`, `dh_bits`, `offered_min_version`,
+`offered_max_version`, `sni`).
+
 
 HTTP callers may supply inline source with `scripts`. Each entry requires a
 nonempty `id` and `source`; `--script` is optional when inline scripts are
