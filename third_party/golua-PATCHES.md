@@ -64,6 +64,13 @@ does not claim to run the entire upstream Lua test suite.
 5. The Lua pattern builder reserves up to 16 item slots on first emission,
    bounded by the remaining pattern bytes. Matching and quota accounting use
    the same emitted instructions.
+6. `lib/stringlib/matching.go` offsets plain and empty `string.find` results by
+   the search start `si` and accepts `nil` for `init`. `string.gsub` tracks
+   whether a replacement occurred so empty results are preserved, excludes
+   skipped zero-length matches from the count and limit, and follows Lua 5.4
+   limit semantics: omitted or `nil` defaults to the input byte length plus one,
+   and non-positive limits perform zero substitutions.
+   `lib/stringlib/matching_test.go` covers these regressions.
 
 No parser, compiler, scheduler, quota implementation, or library behavior is
 otherwise changed. Upstream still uses unsafe representations elsewhere; removing

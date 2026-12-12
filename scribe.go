@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Dialect selects an explicit script contract. There is no automatic fallback.
@@ -59,17 +60,32 @@ func (t Target) Validate() error {
 	if !(t.Confidence >= 0 && t.Confidence <= 1) {
 		return fmt.Errorf("confidence must be between zero and one")
 	}
+	if !utf8.ValidString(t.Host) {
+		return fmt.Errorf("target host must be valid UTF-8")
+	}
 	if strings.TrimSpace(t.Host) == "" || strings.ContainsAny(t.Host, "/?#@\\[]% ") || strings.ContainsFunc(t.Host, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
 		return fmt.Errorf("target host must be a hostname or IP address without a scheme or port")
 	}
 	if strings.Contains(t.Host, ":") && net.ParseIP(t.Host) == nil {
 		return fmt.Errorf("target host must not include a port")
 	}
+	if !utf8.ValidString(t.IP) {
+		return fmt.Errorf("target IP must be valid UTF-8")
+	}
 	if t.IP != "" && net.ParseIP(t.IP) == nil {
 		return fmt.Errorf("invalid target IP %q", t.IP)
 	}
+	if !utf8.ValidString(t.Protocol) {
+		return fmt.Errorf("target protocol must be valid UTF-8")
+	}
 	if t.Protocol != "" && t.Protocol != "tcp" && t.Protocol != "udp" {
 		return fmt.Errorf("unsupported target protocol %q", t.Protocol)
+	}
+	if !utf8.ValidString(t.Service) {
+		return fmt.Errorf("target service must be valid UTF-8")
+	}
+	if !utf8.ValidString(t.State) {
+		return fmt.Errorf("target state must be valid UTF-8")
 	}
 	switch t.State {
 	case "", "open", "closed", "filtered", "unfiltered", "open|filtered", "closed|filtered":
