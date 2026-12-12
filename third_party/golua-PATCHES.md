@@ -42,6 +42,10 @@ does not claim to run the entire upstream Lua test suite.
 
 ## Code changes
 
+The plain-search path in `string.find` converts the index within the search
+suffix to a byte offset in the original string. An empty match starting at
+byte *n* returns the Lua bounds *n*, *n* − 1.
+
 1. All internal upstream import prefixes are rewritten from
    `github.com/arnodel/golua/` to
    `github.com/SiriusScan/scribe/internal/thirdparty/golua/`.

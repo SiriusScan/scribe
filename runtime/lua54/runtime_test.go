@@ -24,6 +24,26 @@ func native(t *testing.T, options Options) scribe.Runtime {
 	return runtime
 }
 
+func TestStringFindReturnsAbsoluteByteIndices(t *testing.T) {
+	input := task(scribe.Sirius, `return {api_version=1, action=function()
+  local function check(s, needle, init, plain, first, last)
+    local i, j = string.find(s, needle, init, plain)
+    assert(i == first and j == last, "unexpected match at " .. tostring(i) .. "," .. tostring(j))
+  end
+  check("one.two.three", ".", 5, true, 8, 8)
+  check("one.two.three", "two", -10, true, 5, 7)
+  check("é.ab", "ab", 3, true, 4, 5)
+  check("abc", "", 4, true, 4, 3)
+  check("abc", "", 3, false, 3, 2)
+  check("abc", "a", 2, true, nil, nil)
+  check("abc", "", 5, true, nil, nil)
+  return {data=true}
+end}`)
+	if _, err := native(t, Options{}).Execute(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNativeCapabilityAndFinding(t *testing.T) {
 	functions := map[string]scribe.Function{"inspect": func(ctx context.Context, target scribe.Target, args []any) (any, error) {
 		if target.IP != "127.0.0.1" || len(args) != 2 || args[0] != "hello" || args[1] != int64(42) {
