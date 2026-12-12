@@ -14,7 +14,6 @@ are the development priority.** See the [compatibility contract](docs/compatibil
 ## Script contributions
 
 Submit community modules to the [SiriusScan community script repository](https://github.com/SiriusScan/sirius-scripts/tree/main/scribe).
-Submit Pro modules to the [private Pro script repository](https://github.com/SiriusScan/sirius-scripts-pro/tree/main/scribe).
 Keep runtime fixtures and API demonstrations under `testdata/` and `examples/`.
 
 ## Two script dialects
@@ -151,19 +150,19 @@ requests return 503), and finite HTTP read/write timeouts. Client disconnects an
 server termination cancel execution through the existing context path. There is no
 queue or persistence. CLI help/version commands are not HTTP execution requests.
 
-## apps01 HTTP deployment
+## Systemd HTTP deployment
 
-Service URL: `http://192.168.123.22:18081/run` (POST). Port 18081 was
-checked with `ss -ltnp`; the service binds only the LAN address. The host firewall
-allows trusted LAN `192.168.123.0/24` and Activepieces network `172.22.0.0/16`.
-This endpoint has no authentication; keep those access boundaries in place.
+Default service URL: `http://127.0.0.1:8080/run` (POST). The shipped systemd unit
+binds loopback by default. Because this endpoint has no built-in authentication,
+keep it on loopback or restrict access with an authenticated reverse proxy and
+host firewall rules when binding another address.
 
-From this checkout on apps01, run `sudo env PATH="$PATH" make install-service`.
+From a checkout, run `sudo env PATH="$PATH" make install-service`.
 This installs the pinned checkout build and `deploy/scribe.service`, enables it
 at boot, and restarts it. Subsequent `make install` restarts an active service;
 `make restart-service` explicitly restarts it (both require system privileges).
-The unit runs as `agi`, uses `/home/agi/Projects/scribe` as its working directory,
-and restarts on failure. Adjust these paths/user for another host. Scripts must
+The unit defaults to `User=scribe`, `Group=scribe`, and `WorkingDirectory=/opt/scribe`,
+and restarts on failure. Adjust these values for your host environment. Scripts must
 exist on the server; its private `/tmp` is separate from caller `/tmp`.
 Use `systemctl status scribe` and `journalctl -u scribe` for diagnostics.
 
@@ -176,7 +175,7 @@ and digest, target, execution `status`, explicit `verdict`, `output`, optional
 `error`, and elapsed time. HTTP 400 means request/pre-execution rejection; 503
 means capacity exhausted. HTTP 200 only means result streaming started.
 
-Activepieces pass/fail rule: require a complete stream and the expected number
+Caller pass/fail rule: require a complete stream and the expected number
 of records, each with `status == "completed"`. Only explicit `vulnerable` is a
 positive detection; only explicit `not_vulnerable` is a negative detection.
 `unknown`, errors, skips, empty output, and interrupted streams are inconclusive
@@ -186,7 +185,7 @@ Run `make smoke-http` in a separate shell while the service is running. It start
 local ephemeral HTTP/TCP fixtures, POSTs real Sirius scripts to the installed
 service, asserts all three verdicts and the exact `tcp.exchange` banner, then
 cleans up. Override `SCRIBE_URL` if needed. This verifies the HTTP execution
-boundary, not the full vGPT workflow or Sirius scanner/agent integration.
+boundary, not external workflow or Sirius scanner/agent integration.
 
 The external acceptance module retains its local `replace` so `make check`
 tests this checkout and its CLI offline, including changes before a release.
@@ -202,7 +201,7 @@ Invalid Lua produces a structured execution error. Require a complete response
 and inspect execution status and explicit verdict; HTTP 200 is insufficient.
 
 ```sh
-curl --fail-with-body http://192.168.123.22:18081/run \
+curl --fail-with-body http://127.0.0.1:8080/run \
   -H 'Content-Type: application/json' \
   --data '{"args":["--dialect","sirius","--host","example.internal"],"scripts":[{"id":"check.lua","source":"return {api_version=1,action=function() return {verdict=\"unknown\"} end}"}]}'
 ```
@@ -284,7 +283,7 @@ Caller product/version facts are preserved. CPEs remain caller supplied.
 Direct SDK Run enables this same bounded cache with `Options{PlannerProbes:true}`;
 the default performs no probes. UDP, automatic TLS detection, certificate trust
 assessment, HTTP/2, redirects, and CPE inference remain unsupported. These checks
-provide build/runtime evidence, not scanner or Activepieces integration acceptance.
+provide build/runtime evidence, not scanner or external workflow integration acceptance.
 
 Planner probes use a 250 ms endpoint budget, an 8 KiB response header/banner limit, TLS detection on common HTTPS ports and a handshake attempt on silent TCP endpoints. Certificate subjects, TLS version and ALPN are observations without certificate trust validation. HTTP HEAD redirects allow at most three requests on the same host and port. Pinned nginx, Apache and OpenSSH fingerprints infer CPE hints; these are not vulnerability verdicts. CLI JSONL and POST /run expose facts and confidence under `target`, and planner skip reasons under `output.skip_reason`. Missing verdicts remain unknown. UDP and arbitrary product inference remain unsupported.
 

@@ -1,6 +1,6 @@
 Executed Lua and synchronous JSONL handoff matrix
 
-Environment: apps01, Linux amd64 6.1.0-54-cloud-amd64, Go 1.26.10,
+Environment: Linux amd64 6.1.0-54-cloud-amd64, Go 1.26.10,
 GOMAXPROCS=4. Three samples of three batches per setting; benchmarks ran before
 make check, without concurrent fuzz/load work initiated by this release.
 

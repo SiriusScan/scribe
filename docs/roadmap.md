@@ -231,7 +231,7 @@ selection metadata no longer expands the public API.
 
 Next: extend native Sirius capabilities with pinned fixtures as scanner and agent
 needs arise. Do not pursue NSE library coverage. Release checks and service smoke
-tests establish build and local transport evidence only; full vGPT and endpoint
+tests establish build and local transport evidence only; full consumer and endpoint
 agent workflow acceptance remains a separate gate.
 
 Backlog 1/2 initial declarative slice: optional `match` metadata combines service,
@@ -279,9 +279,9 @@ allocations/op; selected 1.492/1.565/1.397 ms/op, about 2.234 MB/op and
 with warm bounded caches, not network workload throughput or Sirius integration.
 
 Validation: make check passed (race suite, external SDK acceptance, Windows/Darwin
-cross-builds, vet and CGO-disabled CLI build). apps01 service reinstalled with
+cross-builds, vet and CGO-disabled CLI build). Local service reinstalled with
 make install-service; make smoke-http passed all three verdicts and TCP banner.
-These are local transport/build checks, not full vGPT workflow acceptance.
+These are local transport/build checks, not full consumer workflow acceptance.
 No production code changed, so no service-affecting release tag was created.
 
 v0.4.0 slice: bounded UDP DNS/NTP planner identification with correlated response
@@ -290,12 +290,12 @@ until callers can supply an explicit community policy. README and executable
 godoc examples cover Run, Batch and selected Stream. Corpus metadata lint reports
 legacy missing match blocks without changing compatibility fixtures.
 Validation: make check passed (race, external SDK, cross-builds, vet, CGO-disabled
-CLI). apps01 make install-service and make smoke-http passed all three verdicts
-and TCP banner. This is local build/transport evidence, not vGPT acceptance.
+CLI). Local make install-service and make smoke-http passed all three verdicts
+and TCP banner. This is local build/transport evidence, not external consumer acceptance.
 
 ## v0.5.0
 
-Legacy vGPT scripts declare TCP/Apache matching; original Sirius verdict fixtures
+Legacy generated scripts declare TCP/Apache matching; original Sirius verdict fixtures
 use an explicit synthetic Scribe fixture product. Fixture callers supply matching
 identities, preserving verdict expectations without bypassing the clean gate.
 Corpus metadata lint now fails missing match blocks by default, including new
@@ -313,8 +313,8 @@ Package godoc documents pre-v1 versioning, independent schema versions and resul
 semantics; CHANGELOG.md records v0.1.0 through v0.5.0. No runtime API types changed.
 Validation: make check passed (race suite, external SDK acceptance, Windows/Darwin
 builds, vet and CGO-disabled CLI build). Service/HTTP evidence is recorded below;
-Sirius scanner/agent and full vGPT workflow acceptance remain separate gates.
-apps01 service installation with VERSION=v0.5.0 and make smoke-http passed:
+Sirius scanner/agent and external workflow acceptance remain separate gates.
+Local service installation with VERSION=v0.5.0 and make smoke-http passed:
 completed vulnerable/not_vulnerable/unknown records and TCP banner output.
 This establishes local service transport evidence only.
 
@@ -326,7 +326,7 @@ Lua rule/action execution or network probes. Engine options add per-invocation
 timeouts and per-run global start intervals alongside bounded concurrency.
 Local build and service checks remain separate from scanner/agent acceptance.
 Validation: make check passed, including race tests, external SDK acceptance,
-Windows/Darwin builds, vet and CGO-disabled CLI build. apps01 installation with
+Windows/Darwin builds, vet and CGO-disabled CLI build. Local service installation with
 VERSION=v0.6.0 and make smoke-http passed all three verdicts and TCP banner.
 
 ## v0.7.0
@@ -350,10 +350,10 @@ Skip reasons are counted by the shared harness and included in failure diagnosti
 vet and the CGO-disabled CLI build. Phase 3 remains paused. Stable API/JSONL
 expansion and structured SDK observability remain subsequent priorities.
 
-Release evidence: v0.7.0 tagged and pushed after `make check`; apps01 service
+Release evidence: v0.7.0 tagged and pushed after `make check`; local service
 reinstalled with VERSION=v0.7.0. `make smoke-http` passed completed vulnerable,
 not_vulnerable and unknown records plus the TCP banner fixture. This is local
-service transport evidence only, not full vGPT/scanner/agent acceptance.
+service transport evidence only, not full external workflow/scanner/agent acceptance.
 
 ## v0.8.0
 
@@ -373,7 +373,7 @@ include duplicates unless SDK callers explicitly deduplicate. HTTP shutdown
 cancels work and drains handlers for up to five seconds. Library quickstart and
 compiling examples cover result processing. Phase 3 remains paused.
 Build/service checks are repository and local transport evidence, not scanner,
-agent or full vGPT acceptance.
+agent or external workflow acceptance.
 
 ## v1.0.0 preparation (in progress)
 
@@ -386,7 +386,7 @@ this preparation as released v1.0.0 or scanner/agent acceptance.
 Signature gate progress: exported declarations now have a separate golden across
 all importable first-party packages, including receiver signatures, struct fields,
 JSON tags and constant expressions. Platform source variants are included.
-`make check` passed on apps01 on 2026-11-11. Full documentation audit and expanded
+`make check` passed on 2026-11-11. Full documentation audit and expanded
 pinned fingerprint/false-clean corpus remain outstanding; v1.0.0 is not tagged.
 
 Release audit progress (2026-11-11): added missing declaration godoc across
@@ -408,8 +408,8 @@ The complete field-level documentation and behavior audit of all exported types
 (including Result, Target and match blocks) remains incomplete; v1.0.0 therefore
 is not eligible. Release version is v0.9.1. Phase 3 stays paused.
 `make check` passed race tests, external SDK acceptance, Windows/Darwin CLI
-cross-compilation, vet and CGO-disabled CLI build on apps01. These checks are
-build/local execution evidence, not scanner/agent or vGPT integration acceptance.
+cross-compilation, vet and CGO-disabled CLI build. These checks are
+build/local execution evidence, not scanner/agent or external workflow integration acceptance.
 
 Field audit chunk 1 (2026-11-11): documented every Result field, including schema,
 source digest, execution status versus verdict, planner misses, and elapsed
@@ -427,10 +427,10 @@ Signature golden review confirms unchanged field names/order/types/tags and
 callable signatures; only documentation-driven formatting and grouped Facts
 field spelling changed. v1.0.0 release validation uses make check and the installed
 HTTP smoke fixtures. These checks establish local execution/build and service
-transport evidence, not scanner/agent or full vGPT workflow acceptance.
+transport evidence, not scanner/agent or external workflow acceptance.
 Phase 3 stays paused.
 
-Validation: `make check` passed on apps01 on 2026-11-11, including the race
+Validation: `make check` passed on 2026-11-11, including the race
 suite, external SDK acceptance, Windows/Darwin cross-compilation, vet and
 CGO-disabled CLI build.
 
@@ -473,7 +473,7 @@ Next unfinished work:
   while retaining invocation isolation and finite accounting.
 - Broaden planner/engine fuzzing to mixed errors, grants and sink failures, with
   longer scheduled campaigns.
-- Validate real app-scanner/ping++/vGPT cancellation and report persistence.
+- Validate real app-scanner/ping++/consumer cancellation and report persistence.
   Local benchmarks, cross-builds and HTTP smoke checks do not establish this.
 - Keep Phase 3 paused; extend native capabilities only for demonstrated needs.
 
@@ -515,14 +515,14 @@ The requested pingpp.scan/v1 Go adapter, docs and pinned tests already exist in
 adapter/pingpp and README; extended reader fuzz coverage rather than duplicating
 mapping. The schema remains pinned to ping++ PR #1 ff4085905039cbbc759a0a75fab897b49316ef1a.
 No Sirius/ping++ repository extension is needed for this slice. Real scanner,
-ping++ and vGPT cancellation/persistence acceptance remains outstanding.
+ping++ and external consumer cancellation/persistence acceptance remains outstanding.
 Phase 3 remains paused.
 
 Validation: make check passed race suite, external SDK acceptance, Windows/Darwin
 builds, vet and CGO-disabled build. Local service smoke evidence follows release;
 these checks do not establish scanner/agent integration acceptance.
-apps01 VERSION=v1.0.2 installation and make smoke-http passed completed
-vulnerable/not_vulnerable/unknown records plus TCP banner at POST :18081/run.
+Local VERSION=v1.0.2 service installation and make smoke-http passed completed
+vulnerable/not_vulnerable/unknown records plus TCP banner at POST /run.
 The tagged commit is reinstalled after publication to pin installed build metadata.
 
 ## v1.1.0 acceptance preparation (unreleased)
@@ -534,13 +534,12 @@ all terminal records to a caller-owned JSONL file, syncs it, reopens it and
 requires complete evidence-preserving records, including errors and skips.
 This demonstrates local file persistence only, not Sirius report storage.
 
-Validation on apps01: make acceptance-local and make check passed. The corpus
+Validation: make acceptance-local and make check passed. The corpus
 expansion, SSH listener acceptance and any harness-driven planner changes remain
-unfinished. Real ping++ execution and vGPT/Sirius workflow cancellation and
-persistence have not been exercised. Local vgpt and sirius-workspace directories
-exist; access has not yet been audited, so lack of access is not established.
+unfinished. Real ping++ execution and external Sirius workflow cancellation and
+persistence have not been exercised.
 Still needed: identify the live scanner invocation and pinned ping++ binary,
-submit a controlled correlated job through the actual vGPT workflow, cancel a
+submit a controlled correlated job through the live consumer workflow, cancel a
 second job, and read terminal state and persisted evidence from its report store.
 No live consumer acceptance or v1.1.0 release is claimed by this preparation.
 Phase 3 remains paused.
@@ -551,13 +550,12 @@ Added a controlled loopback SSH listener acceptance test requiring OpenSSH 9.0
 service/product/version observations; included in acceptance-local. `make check`
 passed (race suite, external SDK acceptance, cross builds, vet, CGO-disabled build).
 
-Read-only access is available to /home/agi/Projects/vgpt (a540668) and
-/home/agi/Projects/sirius-workspace (d68ef60). The nested
-minor-projects/ping++ checkout is 9508a16c40a49746feb7cab4b8c1c358246169b0.
-It has a library example but no scanner main beyond examples/simple/main.go,
-and searching that checkout found no pingpp.scan/v1 emitter. No ping++/pingpp
-binary was found on PATH or in /usr/local/bin, ~/.local/bin, or the Projects
-tree through depth five. Thus an actual pinned scanner-to-Scribe run was not
+Audited adjacent consumer and ping++ checkouts (ping++ revision
+9508a16c40a49746feb7cab4b8c1c358246169b0). The audited ping++ checkout has a
+library example but no scanner main beyond examples/simple/main.go, and
+searching that checkout found no pingpp.scan/v1 emitter. No ping++ scanner
+binary was found on PATH or standard local install locations.
+Thus an actual pinned scanner-to-Scribe run was not
 performed: the accessible checkout lacks the pinned wire emitter and an installed
 scanner binary was not found. This is a source/binary mismatch, not a directory
 permission denial. No consumer files or services were changed.
@@ -584,14 +582,14 @@ The audited ping++ checkout lacks a scanner main/wire emitter; adding a new scan
 lifecycle is deferred rather than introducing a second unvalidated discovery path.
 Follow-up: implement and pin an upstream pingpp.scan/v1 emitter, then exercise real
 scanner cancellation and persisted consumer reports. The existing Scribe adapter
-and CLI remain fixture-tested. Live Sirius/vGPT acceptance is outstanding and
+and CLI remain fixture-tested. Live Sirius consumer acceptance is outstanding and
 does not block this release. Phase 3 remains paused.
 
 ## v1.2.0 preparation — 2026-11-11
 
 Pushed pingpp branch scribe-v1.2.0-emitter at 2c397a1 and Scribe adapter acceptance at 7bd2f54. Minimal literal-IP TCP emitter bounds targets to 4096 and each connection to 250 ms; failures remain unknown and it emits no identity claims. Optional make acceptance-local check verifies complete adapter consumption from a controlled open socket. Full emitter-to-Lua execution, emitter behavioral tests and requested expanded fingerprint fixtures remain unfinished; no v1.2.0 tag yet. Phase 3 stays paused.
 
-make check and make acceptance-local passed. Service reinstall and smoke-http passed. These are local evidence, not Sirius/vGPT acceptance.
+make check and make acceptance-local passed. Service reinstall and smoke-http passed. These are local evidence, not Sirius consumer acceptance.
 
 Sequential benchmark after checks, Go linux/amd64 i9-13900H, existing verified 32 x 16 matrix, four workers, count=3:
 
@@ -649,7 +647,7 @@ or wire schema changes, interpreter sharing, or NSE coverage expansion.
 make check and make acceptance-local passed, covering race tests, vet,
 CGO-disabled CLI, cross-builds, parallel engine fixtures and pinned real ping++
 emitter-to-Lua execution. These establish repository/local transport evidence.
-Real Sirius/vGPT cancellation and persisted report acceptance remain unfinished;
+Real Sirius consumer cancellation and persisted report acceptance remain unfinished;
 Phase 3 remains paused. Shared-host benchmark evidence and its v1.2.0 waiver
 remain recorded above; this change makes no throughput claim.
 
@@ -665,7 +663,7 @@ Twenty repetitions assert the runtime has exited before Run returns. Existing
 real-Lua cancellation and load/goroutine-baseline fixtures remain in the race
 suite; this fake runtime test does not prove arbitrary capabilities interruptible.
 No engine behavior change was needed. Disk errors still propagate through the
-existing sink-error tests. Live Sirius/vGPT report storage remains unvalidated;
+existing sink-error tests. Live Sirius consumer report storage remains unvalidated;
 this closes the locally testable substitute, not live workflow acceptance.
 
 Planner product skips now distinguish missing identity from mismatched identity.
@@ -707,7 +705,7 @@ PASS
 ok  	github.com/SiriusScan/scribe/runtime/lua54	2.700s
 
 Remaining: broader combined matcher matrices, module-limit throughput comparisons,
-longer bounded fuzz campaigns, and live Sirius/vGPT cancellation/persistence
+longer bounded fuzz campaigns, and live Sirius consumer cancellation/persistence
 acceptance. Phase 3 remains paused. Local checks do not establish live integration.
 
 ## v1.6.0 — matcher matrices and bounded measurements (2026-11-11)
@@ -721,7 +719,7 @@ Skipped records require reasons; no runtime/API or NSE expansion.
 Reused BenchmarkPlannerExecution with ModuleConcurrency=0 and 1, four workers,
 32 scripts × 16 endpoints, verified action values and complete terminal counts.
 Selected runs execute 64 actions and skip 448; unfiltered runs execute 512.
-Go 1.26.10 linux/amd64, i9-13900H, shared apps01. Samples ran sequentially after
+Go 1.26.10 linux/amd64, i9-13900H, shared host. Samples ran sequentially after
 checks and fuzzing, without overlapping Scribe load. Other host activity remains
 uncontrolled. Overlapping timing samples establish no speedup or regression;
 this CPU fixture does not predict network workloads or module-limit fairness.
@@ -761,7 +759,7 @@ job, cancellation, or report-store persistence acceptance is claimed. Those
 require consumer wiring and a controlled workflow/report retrieval contract.
 Local fake-store acceptance remains separate. Phase 3 stays paused.
 
-Release deployment: reinstall tagged v1.6.0 on apps01 and require make smoke-http
+Release deployment: reinstall tagged v1.6.0 locally and require make smoke-http
 for completed explicit three-verdict records and the TCP banner fixture.
 
 ## v1.7.0 — Lua transport edges and streaming guidance (2026-11-11)
@@ -781,7 +779,7 @@ use runScripts with the same validation and JSONL path; existing POST tests cove
 inline verdicts and conflicting source modes, so no second implementation was added.
 
 make check, make acceptance-local and go run ./examples/embed passed. These are
-local SDK/transport/build checks, not live Sirius/vGPT persistence acceptance.
+local SDK/transport/build checks, not live Sirius consumer persistence acceptance.
 Phase 3 remains paused. No performance claim.
 
 ## v1.8.0 — parallel diagnostic isolation (2026-11-11)
@@ -813,7 +811,7 @@ included in acceptance-local. No production bug was found; no API changes needed
 This grows the executable first-party corpus by one script; it is not an imported
 real-world vulnerability corpus or upstream compatibility claim. Broader real-world
 script acquisition and protocol acceptance remain unfinished, along with additional
-nested matcher/reason cases and live Sirius/vGPT cancellation/report persistence.
+nested matcher/reason cases and live Sirius consumer cancellation/report persistence.
 Priority remains smart selection, parallel engine, then the existing ping++ adapter.
 Phase 3 stays paused. No NSE expansion or performance claim.
 
@@ -841,7 +839,7 @@ coverage rather than adding another store. No production bug or API change found
 make check and make acceptance-local passed, including race, vet, CGO-disabled
 build, cross-builds and pinned ping++ emitter checks. Remaining: more executable
 protocol checks over controlled sockets, exact nested skip-reason distinctions,
-and live Sirius/vGPT report persistence. Existing ping++ adapter remains the path;
+and live Sirius consumer report persistence. Existing ping++ adapter remains the path;
 no NSE expansion. Phase 3 stays paused. No performance claim.
 
 ## v1.11.0 — exact reasons and socket corpus (2026-11-11)
@@ -855,7 +853,7 @@ The existing acceptance-local TestMarkerCorpus selector includes these sockets.
 
 make check and make acceptance-local passed. The next repository hardening item
 uses a sequential 30-second race-instrumented FuzzProbeIdentityAuthority campaign
-with four workers. Local evidence does not establish live Sirius/vGPT cancellation
+with four workers. Local evidence does not establish live Sirius consumer cancellation
 or persisted reports. Those consumer gates, trusted TLS corpus success and broader
 real-world corpus acquisition remain open. No NSE expansion or performance claim;
 Phase 3 stays paused.
@@ -878,7 +876,7 @@ schema change, NSE expansion, or performance claim. Phase 3 stays paused.
 
 Validation: make check and make acceptance-local passed. These establish local
 transport, SDK, race, static and cross-build evidence, separate from live
-Sirius/vGPT cancellation and persisted-report acceptance. Broader real-world
+Sirius consumer cancellation and persisted-report acceptance. Broader real-world
 corpus acquisition and live consumer acceptance remain open.
 
 ## v1.13.0 — configuration corpus and limiter measurements (2026-11-12)
@@ -893,7 +891,7 @@ skip reasons under both policies. README refresh links the existing embed exampl
 and explains grants, stream completeness and admission limits.
 
 make check and make acceptance-local passed. Reused BenchmarkPlannerExecution,
-Go 1.26.10 linux/amd64 on shared apps01, i9-13900H, four workers, three sequential
+Go 1.26.10 linux/amd64 on a shared host, i9-13900H, four workers, three sequential
 samples after validation with no overlapping Scribe load/fuzz run. Each batch has
 512 terminal records; unfiltered executes 512 actions, selected executes 64 and
 skips 448. actions/s divides verified completed actions by elapsed batch time;
@@ -927,7 +925,7 @@ PASS
 ok  	github.com/SiriusScan/scribe/runtime/lua54	16.755s
 ```
 
-Live Sirius/vGPT persisted-report acceptance remains separate and unfinished.
+Live Sirius consumer persisted-report acceptance remains separate and unfinished.
 No NSE expansion; Phase 3 remains paused.
 
 ## v1.14.0 — fixture-to-store acceptance (2026-11-12)
@@ -938,7 +936,7 @@ canonical report evidence, caller product and source digest for completed clean,
 product-skipped and Lua action-error cases. Noncompleted evidence must remain
 inconclusive. The existing acceptance-local TestMarkerCorpus selector runs it.
 This fake consumer store establishes local persistence only; live correlated
-Sirius/vGPT report retrieval, cancellation and storage wiring remain unfinished.
+Sirius consumer report retrieval, cancellation and storage wiring remain unfinished.
 
 Added an original MIT SHA-256-pinned HTTP session-cookie configuration check.
 The shared corpus matrix covers missing Secure/HttpOnly flags, both flags,
@@ -949,7 +947,7 @@ one HTTP script and reuses existing TCP/TLS socket coverage. No production API
 change or NSE expansion. Phase 3 remains paused.
 
 Validation: make check and make acceptance-local passed. Release operations
-reinstall the tagged systemd service and smoke the trusted POST :18081/run path.
+reinstall the tagged systemd service and smoke the local POST /run path.
 
 ## v1.15.0 — configuration corpus and deadline isolation (2026-11-12)
 
@@ -971,13 +969,13 @@ these gates without overlapping Scribe fuzz/load work; it verifies 512 terminal
 records, 512 unfiltered or 64 selected actions (448 skips), with module limits 0/1.
 Single shared-host samples are sanity evidence and support no speedup claim.
 
-Consumer audit: apps01 has running Sirius API/UI and storage containers; the local
-vGPT services/agent-api.py references the trusted Scribe HTTP endpoint. This does
-not establish a reachable controlled correlated job/report retrieval contract.
-Live Sirius/vGPT cancellation and persisted-report acceptance remains open; no new
-infrastructure was introduced. Local fake-store evidence is separate.
+Consumer audit: local Sirius API/UI and storage containers and an external
+consumer API service reference the Scribe HTTP endpoint, but do not establish a
+reachable controlled correlated job/report retrieval contract.
+Live Sirius consumer cancellation and persisted-report acceptance remains open;
+no new infrastructure was introduced. Local fake-store evidence is separate.
 
-Benchmark raw sample (linux/amd64, Go toolchain on apps01, i9-13900H, four workers):
+Benchmark raw sample (linux/amd64, Go toolchain, i9-13900H, four workers):
 
 ```text
 goos: linux
@@ -1001,20 +999,19 @@ untrusted TLS failures are asserted through the existing selected runner. The
 trusted TLS child retains certificate verification. This broadens socket policy
 coverage; it does not add CVE or upstream corpus claims.
 
-Live apps01 → vGPT agent-api 192.168.123.43:8090 /agent/run-script → installed
-Scribe POST :18081/run → vGPT /runs/8aca19e11e8e retrieval succeeded. Committed
-acceptance/v1.16.0-vgpt.json contains the response and independently retrieved
-run record, source digest and explicit completed/unknown evidence. The controlled
-script performs no target I/O; its correlation marker survives retrieval. The
-consumer source stores runs in /srv/vgpt/agent-api/runs.json. This is live vGPT
+Live end-to-end consumer HTTP execution → installed Scribe POST /run →
+run-record retrieval succeeded. Committed docs/acceptance/v1.16.0-consumer.json
+contains the response and independently retrieved run record, source digest and
+explicit completed/unknown evidence. The controlled script performs no target
+I/O; its correlation marker survives retrieval. This is external consumer
 run-record persistence evidence, not Sirius report-envelope storage acceptance.
 The tested service was the previously installed release; the v1.16.0 service is
 separately reinstalled and smoke-tested at release.
 
 Still blocked/open: Sirius report-store ingestion/retrieval has no established
 controlled job submission and report correlation contract in this checkout;
-no Sirius storage acceptance is claimed. Live vGPT cancellation is also open:
-the inspected agent-api routes provide synchronous execution and run retrieval,
+no Sirius storage acceptance is claimed. Live consumer cancellation is also open:
+the inspected consumer API routes provide synchronous execution and run retrieval,
 but no cancellation route. Disk durability/restart recovery and concurrent
 run-store integrity are unverified (consumer save_run rewrites JSON without an
 atomic transaction). These require consumer work, not another Scribe mapper.
@@ -1039,9 +1036,9 @@ TLS evidence. Registered responses establish API/verdict behavior, not SMTP sock
 interoperability, general account enumeration or CVE coverage. Broader practical
 socket corpus remains open; existing trusted/untrusted TLS socket gates are reused.
 
-Consumer source reinspection: vGPT services/agent-api.py still implements save_run
-as load/filter plus direct runs.json rewrite, without atomic replacement or a
-transaction. Its synchronous run-script route has no cancellation route. No live
+Consumer source reinspection: the external consumer API still implements
+run-store writes as load/filter plus direct file rewrite, without atomic
+replacement or a transaction. Its synchronous run-script route has no cancellation route. No live
 cancellation, restart durability or concurrent shared-store safety is claimed.
 Sirius report-envelope submission/correlation remains unestablished; the adjacent
 workspace's generic API/database acceptance does not establish Scribe report
@@ -1072,7 +1069,7 @@ paused.
 
 Validation: make check and make acceptance-local passed. BenchmarkPlannerExecution
 ran sequentially afterward without overlapping Scribe fuzz/load work, Go 1.26.10
-linux/amd64, shared apps01 i9-13900H, four workers. Each batch verifies 512 terminal
+linux/amd64, shared host i9-13900H, four workers. Each batch verifies 512 terminal
 records, 512 unfiltered actions or 64 selected actions with 448 skips; module
 limits are 0/1. Raw single samples below support no speedup claim.
 
@@ -1137,9 +1134,8 @@ These must complete with unknown verdicts, including exhaustive selection. Missi
 and conflicting product facts still skip; untrusted TLS still fails unknown.
 This extends original marker socket evidence, not real POP3/Redis/SMTP coverage.
 
-Local vGPT source reinspection still finds load/filter/direct runs.json rewrite
-in services/agent-api.py save_run, without atomic replacement or sync, and no
-cancellation endpoint. Live cancellation and durable consumer report acceptance
+External consumer source reinspection still finds load/filter/direct file rewrite
+without atomic replacement or sync, and no cancellation endpoint. Live cancellation and durable consumer report acceptance
 remain infeasible without consumer changes; local fake-store acceptance remains
 separate evidence. No consumer repository was modified. Phase 3 stays paused.
 
@@ -1165,7 +1161,7 @@ authorization, CVE coverage or live consumer persistence acceptance. Broader
 POP3/SMTP socket coverage remains open. Phase 3 stays paused.
 
 Validation: make check and make acceptance-local; release installation and POST
-:18081/run smoke are separate operational evidence. No throughput claim.
+/run smoke are separate operational evidence. No throughput claim.
 
 ## v1.22.0 — POP3 socket policy acceptance (2026-11-12)
 
@@ -1182,7 +1178,7 @@ SMTP socket coverage, live consumer cancellation and durable report persistence
 remain unfinished. Phase 3 stays paused. No production API or dependency changes.
 
 Validation: make check and make acceptance-local; service reinstall and POST
-:18081/run smoke are separate operational evidence.
+/run smoke are separate operational evidence.
 
 ## v1.23.0 — SMTP socket policy acceptance (2026-11-12)
 
@@ -1193,15 +1189,14 @@ reuse the existing bounded listener and isolated CA child. The fixtures retain
 their historical http service hint; this is controlled single-exchange policy
 evidence, not SMTP greeting/session interoperability or general enumeration.
 
-Consumer reinspection: local vgpt/services/agent-api.py still directly rewrites
-runs.json and exposes synchronous run-script/retrieval without cancellation.
-The live :8090 endpoint responds (GET /health returns 404), but no controlled
-cancellation contract exists. Live cancellation and durable consumer persistence
+Consumer reinspection: the external consumer API still directly rewrites its
+run-store file and exposes synchronous run-script/retrieval without cancellation.
+No controlled cancellation contract exists. Live cancellation and durable consumer persistence
 acceptance remain blocked on consumer implementation; no acceptance is claimed
 from local fake stores. No consumer code or Phase 3 work was changed.
 
 Validation: make check and make acceptance-local. Release installation and the
-complete POST :18081/run smoke stream are separate operational checks.
+complete POST /run smoke stream are separate operational checks.
 
 ## v1.24.0 — linear pending-queue retirement (2026-11-12)
 
@@ -1223,7 +1218,7 @@ throughput evidence only, with no before/after speedup claim.
 Validation: make check and make acceptance-local passed; the new large-window
 regression also passed ten race-enabled repetitions. Sequential make fuzz-long
 FUZZ_TIME=10s passed planner, mixed-failure and adapter campaigns.
-Benchmark environment: Go 1.26.10 linux/amd64, apps01 shared i9-13900H,
+Benchmark environment: Go 1.26.10 linux/amd64, shared host i9-13900H,
 four workers; 512 terminal records, 512 unfiltered or 64 selected verified actions.
 ModuleConcurrency 0/1; no overlapping Scribe fuzz/load work.
 
@@ -1250,7 +1245,7 @@ remain mandatory. Existing applicability and explicit product clean gates remain
 in force. Focused tests cover satisfied, unresolved and required branches.
 
 Validation: make check and make acceptance-local. Service reinstall and complete
-POST :18081/run smoke are operational evidence, separate from consumer persistence.
+POST /run smoke are operational evidence, separate from consumer persistence.
 Live consumer cancellation remains blocked; Phase 3 stays paused.
 
 Both required targets passed. Sequential make fuzz-long FUZZ_TIME=15s passed;
@@ -1345,7 +1340,7 @@ runner or changing production scheduling. Each iteration requires 512 terminal
 records and checks every completed action returns 5050. Unfiltered runs execute
 512 actions; selected runs execute 64 and skip 448.
 
-Environment: apps01 shared i9-13900H, Go 1.26.10 linux/amd64, GOMAXPROCS=8.
+Environment: shared host i9-13900H, Go 1.26.10 linux/amd64, GOMAXPROCS=8.
 Command: go test ./runtime/lua54 -run '^$' -bench '^BenchmarkPlannerExecution$'
 -benchtime=500ms -count=3 -cpu=8. No overlapping Scribe tests/fuzz/load.
 Medians below are verified actions/s across three samples, not endpoint or
@@ -1445,7 +1440,7 @@ the same longer source at one and eight workers and checks explicit unknown
 verdicts, sums and complete records. Production scheduling and public APIs do
 not change.
 
-Environment: apps01 shared i9-13900H, Go 1.26.10 linux/amd64, GOMAXPROCS=8.
+Environment: shared host i9-13900H, Go 1.26.10 linux/amd64, GOMAXPROCS=8.
 Command: go test ./runtime/lua54 -run '^$' -bench
 '^BenchmarkPlannerLongExecution$' -benchtime=1x -count=3 -cpu=8.
 Samples ran without overlapping Scribe test/fuzz/load work. Longer CPU work
@@ -2751,7 +2746,7 @@ or public API change. Raw samples, command, environment and interpretation live
 in benchmarks/v1.111.0. Measurements ran before validation/fuzz work.
 
 Unfiltered module-limit-zero handoff measured 24,191–36,530 actions/s with one
-worker and 70,456–77,620 with eight, GOMAXPROCS=4, Go 1.26.10, apps01 Linux
+worker and 70,456–77,620 with eight, GOMAXPROCS=4, Go 1.26.10, Linux
 amd64. Three short three-batch samples per matrix setting establish local
 execution/encoding evidence only; no before/after speedup claim. io.Discard
 excludes durable storage and remote transport. Live consumer route/store
@@ -3029,7 +3024,7 @@ executed throughput claim. Phase 3 stays paused; live consumer persistence remai
 separate.
 
 Validation: make check (/tmp/scribe1130-check.log), bounded race FuzzReader
-(/tmp/scribe1130-fuzz.log). Canonical-subject microbenchmark on apps01 Linux amd64,
+(/tmp/scribe1130-fuzz.log). Canonical-subject microbenchmark on Linux amd64,
 i9-13900H: 67.93 ns/op, 16 B/op, 1 alloc/op; this is not engine throughput evidence.
 Installed-service POST smoke supplies local operational evidence only.
 
@@ -3082,7 +3077,7 @@ Phase 3 stays paused.
 
 Validation: make check (/tmp/scribe1133-check-delivery.log), bounded race planner
 fuzz, installed-service POST /run smoke. Operational smoke remains separate from
-Sirius/vGPT workflow acceptance.
+Sirius consumer workflow acceptance.
 
 At window 65,536/eight workers, unfiltered allocation fell from 35.99–36.15 MB
 per batch to 11.71–11.94 MB; selected allocation fell from 26.33–26.35 MB to
@@ -3116,7 +3111,7 @@ subsequent starts. No public API change. Phase 3 stays paused; live consumer
 persistence acceptance remains separate.
 
 Raw verified executed-Lua/JSONL samples live in benchmarks/v1.135.0/{before,after}.txt.
-Environment: apps01 Linux amd64, i9-13900H, GOMAXPROCS=4, eight workers,
+Environment: Linux amd64, i9-13900H, GOMAXPROCS=4, eight workers,
 window 1,024, module limit zero, both selection paths, three samples of three
 batches. Command: `GOMAXPROCS=4 go test ./runtime/lua54 -run '^$' -bench '^BenchmarkPlannerWindow/window=1024/workers=8/module_limit=0/' -benchtime=3x -count=3`.
 The benchmark verifies action outputs and all 512 terminal records per batch.
@@ -3135,7 +3130,7 @@ requests a clean verdict; only the identified endpoint completes cleanly, while
 the unidentified endpoint remains skipped/unknown even under exhaustive policy.
 One/eight-worker runs require successful stream completion, unique endpoint
 records and complete terminal counts. This is local integration evidence, not
-live Sirius/vGPT persistence acceptance or a throughput measurement. Phase 3
+live Sirius consumer persistence acceptance or a throughput measurement. Phase 3
 stays paused.
 
 Validation: make check (/tmp/scribe1136-check.log). Installed-service POST smoke
@@ -3179,7 +3174,7 @@ uses scalar agreed identity and sticky conflict state instead of an endpoint map
 version disagreements remain unknown and product disagreements suppress identity,
 confidence and CPE hints regardless of ordering. No public API change.
 
-Raw samples: benchmarks/v1.139.0/{before,after}.txt, apps01 Linux amd64,
+Raw samples: benchmarks/v1.139.0/{before,after}.txt, Linux amd64,
 i9-13900H, GOMAXPROCS=4. Command: go test ./adapter/pingpp -run '^$' -bench
 '^BenchmarkInterleavedClaimIndex$' -benchmem -count=3. Allocated bytes fall from
 122363–122367 to 114169–114171 per operation; allocation count remains 1303.

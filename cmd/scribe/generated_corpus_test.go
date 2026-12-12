@@ -14,8 +14,8 @@ import (
 	"testing"
 )
 
-func TestVGPTCorpus(t *testing.T) {
-	paths, err := filepath.Glob("../../testdata/vgpt/*.lua")
+func TestGeneratedCorpus(t *testing.T) {
+	paths, err := filepath.Glob("../../testdata/generated/*.lua")
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("fixtures: %v", err)
 	}

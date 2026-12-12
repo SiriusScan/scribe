@@ -163,7 +163,7 @@ Invalid Lua produces a structured execution error. Require a complete response
 and inspect execution status and explicit verdict; HTTP 200 is insufficient.
 
 ```sh
-curl --fail-with-body http://192.168.123.22:18081/run \
+curl --fail-with-body http://127.0.0.1:8080/run \
   -H 'Content-Type: application/json' \
   --data '{"args":["--dialect","sirius","--host","example.internal"],"scripts":[{"id":"check.lua","source":"return {api_version=1,action=function() return {verdict=\"unknown\"} end}"}]}'
 ```

@@ -5,10 +5,10 @@ After=network-online.target
 
 [Service]
 Type=simple
-User=agi
-Group=agi
-WorkingDirectory=/home/agi/Projects/scribe
-ExecStart=/usr/local/bin/scribe serve --listen 192.168.123.22:18081
+User=scribe
+Group=scribe
+WorkingDirectory=/opt/scribe
+ExecStart=/usr/local/bin/scribe serve --listen 127.0.0.1:8080
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true

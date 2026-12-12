@@ -9,7 +9,7 @@ import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-URL = os.environ.get('SCRIBE_URL', 'http://192.168.123.22:18081/run')
+URL = os.environ.get('SCRIBE_URL', 'http://127.0.0.1:8080/run')
 
 class HTTP(BaseHTTPRequestHandler):
     def do_GET(self):

@@ -24,7 +24,7 @@ install: build
 	@if [ -z "$(DESTDIR)" ] && systemctl is-active --quiet scribe.service; then systemctl restart scribe.service; fi
 
 .PHONY: install-service restart-service smoke-http
-# apps01 system deployment; run with sudo and the Go toolchain on PATH.
+# Systemd service deployment; run with sudo and the Go toolchain on PATH.
 install-service: install
 	install -m 0644 deploy/scribe.service /etc/systemd/system/scribe.service
 	systemctl daemon-reload

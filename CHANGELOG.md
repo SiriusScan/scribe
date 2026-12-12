@@ -31,7 +31,7 @@
 
 - Complete the exported-field audit across the SDK, adapters, capabilities, jobs, reports, compatibility tools and Lua runtime; document units, defaults and zero behavior.
 - Add focused validation for orchestration/runtime defaults, invalid options, confidence bounds, inclusive version matching, advisory ports and empty/conservative evidence.
-- Preserve existing API signatures and runtime behavior. Phase 3 remains paused; local build/service checks do not establish scanner/agent or full vGPT acceptance.
+- Preserve existing API signatures and runtime behavior. Phase 3 remains paused; local build/service checks do not establish scanner/agent or external workflow acceptance.
 
 ## v0.9.0
 
@@ -147,7 +147,7 @@ or wire schema changes, interpreter sharing, or NSE coverage expansion.
 make check and make acceptance-local passed, covering race tests, vet,
 CGO-disabled CLI, cross-builds, parallel engine fixtures and pinned real ping++
 emitter-to-Lua execution. These establish repository/local transport evidence.
-Real Sirius/vGPT cancellation and persisted report acceptance remain unfinished;
+Real Sirius consumer cancellation and persisted report acceptance remain unfinished;
 Phase 3 remains paused. Shared-host benchmark evidence and its v1.2.0 waiver
 remain recorded above; this change makes no throughput claim.
 

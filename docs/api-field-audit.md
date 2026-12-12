@@ -1,6 +1,6 @@
 # v1 exported-field audit
 
-Reviewed against implementation and behavioral fixtures on apps01, 2026-11-11.
+Reviewed against implementation and behavioral fixtures, 2026-11-11.
 Field contracts live beside declarations so there is one maintained reference.
 Strings and counts have no implicit measurement unit; duration fields use Go
 nanoseconds, byte ceilings use bytes, ports are unsigned transport port numbers,
@@ -33,6 +33,6 @@ No runtime behavior or default was changed by this documentation audit.
 
 `make check` covers race tests, external SDK examples, vet, CGO-disabled build
 and Windows/Darwin CLI cross-compilation. This is local execution and build
-evidence, not scanner/agent or full vGPT workflow acceptance. The original Sirius
+evidence, not scanner/agent or full workflow acceptance. The original Sirius
 corpus is first-party evidence, not upstream NSE compatibility. Phase 3 stays
 paused.

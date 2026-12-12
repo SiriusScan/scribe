@@ -12,7 +12,7 @@ declared Go-toolchain compatibility patch. Current Nmap's Lua version requiremen
 necessary language baseline, not a sufficient compatibility test. The reference
 research baseline is Nmap 7.993 and development revision
 `4394ae5c1f5ca46725e13dcde5690258c1ab3d92`; differential execution against that
-reference is future work. apps01's installed Nmap 7.93 uses Lua 5.3 and was not
+reference is future work. Older host Nmap 7.93 packages use Lua 5.3 and were not
 upgraded or treated as the current compatibility oracle.
 
 | Surface | Initial behavior |
@@ -157,7 +157,7 @@ on hand, from the linked research, do not by themselves make the selection:
 - The research baseline is Nmap 7.993 with development revision
   `4394ae5c1f5ca46725e13dcde5690258c1ab3d92` (its `nse_main.lua` requires Lua 5.4+).
 - The researched `SiriusScan/sirius-nse` corpus is at `a58e8c5330b49bd8f4e93c27e340c43c1fa89fa9`.
-- The Sirius engine image builds Nmap 7.95 from source; apps01's installed Nmap
+- The Sirius engine image builds Nmap 7.95 from source; older host Nmap
   7.93 uses Lua 5.3 and is not a current oracle. None of these has been approved
   as *the* pin, and the corpus distribution/license audit is still outstanding.
 

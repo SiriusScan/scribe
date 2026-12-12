@@ -21,27 +21,6 @@ discovery, orchestration queues, persistence, and service fingerprinting in call
 - Do not upgrade golua beyond v0.1.2 without deliberately reviewing the Lua
   language baseline: later upstream releases target Lua 5.5.
 
-## T3 Code model usage
-
-When working in T3 Code threads on apps01, pick the model from the kind of work:
-
-- **UI work:** Opus 5.5 — provider `claudeAgent`, model `claude-opus-5-5`.
-- **Everything else major:** Neon — provider `antigravity`, model `gemini-4-neon`.
-- **Tight fixes and focused work:** Sol 6.2 — provider `codex`, model `gpt-6.2-sol`. Give Sol explicit, detailed instructions so it stays on topic.
-
-Spin off subagents with the orchestrator v2 tools on T3's built-in `t3-code` MCP server: `delegate_task` to start a child, `orchestrator_capabilities` to list providers, models and options, then `task_status` and `task_cancel` to follow or stop a child. Prefer `delegate_task` over doing every slice in one turn. Use `create_threads` or `t3_thread_launch` only for new top-level threads, not for subagents.
-
-<!-- apps01:surfaces:start -->
-## Development environment
-
-Project: Scribe
-Host: apps01
-
-No development surfaces are assigned.
-
-These assignments document intended access; they do not provision credentials or enforce infrastructure permissions. Keep secrets outside the repository. Use credential references, inspect shared resources, and avoid interrupting other projects.
-<!-- apps01:surfaces:end -->
-
 Sirius is the MVP superset direction. Extend native capabilities as needed;
 do not pursue NSE library coverage. Keep execution status separate from explicit
 verdicts; missing verdicts remain unknown.
@@ -52,20 +31,20 @@ not indicate successful execution or a vulnerability verdict. Keep request size,
 concurrency and transport timeouts bounded. Default to loopback; caller-selected
 scripts and targets require trusted access. Keep HTTP concerns out of the root API.
 
-## apps01 Scribe service
+## Scribe HTTP service
 
-The trusted Activepieces endpoint is `POST http://192.168.123.22:18081/run`.
+The default service endpoint is `POST http://127.0.0.1:8080/run`.
 Deploy with `sudo env PATH="$PATH" make install-service`; the checked-in
-`deploy/scribe.service` runs as agi, starts at boot and restarts on failure.
-Reinstalling with `make install` restarts an active service. Check `ss -ltnp`
-before changing its port. Preserve LAN/Activepieces firewall restrictions.
+`deploy/scribe.service` runs as `scribe`, starts at boot and restarts on failure.
+Reinstalling with `make install` restarts an active service. Check listening ports
+before changing the bind address, and keep access restricted to trusted callers.
 Requests are `{"args":["--dialect","sirius", ...]}` using CLI flags and
 server-local script paths. Responses are JSONL execution records, including
 status and verdict. Require a complete stream and completed execution; only
 explicit vulnerable/not_vulnerable verdicts establish positive/negative results.
 Unknown, errors, skips, and missing results are inconclusive regardless of HTTP
 200. Run `make smoke-http` from another shell for the three-verdict and TCP banner
-fixture checks; this does not establish full vGPT workflow acceptance. See README
+fixture checks; this does not establish full external workflow acceptance. See README
 for the complete request/response and operational contract.
 
 Scanner adapter contract: keep product/version caller-supplied; facts arrays
@@ -133,7 +112,7 @@ than creating a second mapper. No ping++ schema/repository change is required.
 
 `make acceptance-local` composes controlled local HTTP/TLS, external SDK/CLI
 cancellation and pingpp.scan/v1 fixture checks. SDK JSONL disk round trips are
-local persistence evidence only; real Sirius/vGPT storage acceptance is separate.
+local persistence evidence only; real Sirius storage acceptance is separate.
 
 SSH listener acceptance is included in make acceptance-local and requires pinned
 OpenSSH service/product/version observations from a controlled loopback socket.

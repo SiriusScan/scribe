@@ -3,7 +3,7 @@
 Measured 2026-11-11. This slice measures the native Sirius runtime on Go 1.24.13, linux/amd64, an
 Intel Core i9-13900H, with the benchmark process using four Go execution threads
 (the `-4` benchmark suffix). These are local engine and loopback HTTP results,
-not Sirius scanner, endpoint-agent or vGPT workflow acceptance. The fixtures are
+not Sirius scanner, endpoint-agent or external workflow acceptance. The fixtures are
 original MIT scripts. They do not establish upstream NSE compatibility.
 
 ## Runtime ownership and caches

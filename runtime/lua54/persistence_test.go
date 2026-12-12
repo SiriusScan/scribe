@@ -14,7 +14,7 @@ import (
 	"github.com/SiriusScan/scribe/report"
 )
 
-// Local consumer storage evidence, independent of Sirius/vGPT storage.
+// Local consumer storage evidence, independent of external Sirius storage.
 func TestMarkerCorpusPingppPersistence(t *testing.T) {
 	wire, err := os.Open("../../adapter/pingpp/testdata/scan.jsonl")
 	if err != nil {
