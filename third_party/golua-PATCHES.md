@@ -42,10 +42,6 @@ does not claim to run the entire upstream Lua test suite.
 
 ## Code changes
 
-The plain-search path in `string.find` converts the index within the search
-suffix to a byte offset in the original string. An empty match starting at
-byte *n* returns the Lua bounds *n*, *n* − 1.
-
 1. All internal upstream import prefixes are rewritten from
    `github.com/arnodel/golua/` to
    `github.com/SiriusScan/scribe/internal/thirdparty/golua/`.
@@ -68,6 +64,15 @@ byte *n* returns the Lua bounds *n*, *n* − 1.
 5. The Lua pattern builder reserves up to 16 item slots on first emission,
    bounded by the remaining pattern bytes. Matching and quota accounting use
    the same emitted instructions.
+6. In `lib/stringlib/matching.go`, `string.find` accepts `nil` for `init` and
+   converts plain-search indices within the search suffix to byte positions in
+   the original string. An empty match starting at byte *n* returns the Lua
+   bounds *n*, *n* − 1.
+7. `string.gsub` tracks whether a replacement occurred so empty results are
+   preserved, excludes skipped zero-length matches from the count and limit,
+   and follows Lua 5.4 limit semantics: omitted or `nil` defaults to the input
+   byte length plus one, and non-positive limits perform zero substitutions.
+   `lib/stringlib/matching_test.go` covers these regressions.
 
 No parser, compiler, scheduler, quota implementation, or library behavior is
 otherwise changed. Upstream still uses unsafe representations elsewhere; removing

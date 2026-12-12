@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,15 +20,26 @@ import (
 
 	"github.com/SiriusScan/scribe"
 	"github.com/SiriusScan/scribe/adapter/pingpp"
+	"github.com/SiriusScan/scribe/capability/amqpcap"
 	"github.com/SiriusScan/scribe/capability/httpcap"
+	"github.com/SiriusScan/scribe/capability/mailcap"
 	"github.com/SiriusScan/scribe/capability/smbcap"
+	"github.com/SiriusScan/scribe/capability/sshcap"
 	"github.com/SiriusScan/scribe/capability/tcpcap"
+	"github.com/SiriusScan/scribe/capability/tdscap"
+	"github.com/SiriusScan/scribe/capability/tlscap"
+	"github.com/SiriusScan/scribe/capability/tlsnegcap"
 	"github.com/SiriusScan/scribe/capability/udpcap"
+	"github.com/SiriusScan/scribe/capability/vmwarecap"
+	"github.com/SiriusScan/scribe/capability/xmppcap"
 	"github.com/SiriusScan/scribe/runtime/lua54"
 )
 
 var version = "dev"
 var commit = "unknown"
+
+const insecureTLSFlag = "insecure-tls"
+const insecureTLSHelp = "disable HTTP server certificate verification when scanning hosts with self-signed or private-CA certificates"
 
 func buildVersion() string {
 	v, c := version, commit
@@ -83,6 +95,7 @@ type runOptions struct {
 	input          io.Reader
 	targetStream   func(context.Context) (scribe.Target, bool, error)
 	policy         *servicePolicy
+	insecureTLS    bool
 	runtimeFactory runtimeFactory
 	wrapRuntime    func(scribe.Runtime) scribe.Runtime
 	onPolicyError  func(*policyViolationError)
@@ -134,7 +147,8 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 	product := flags.String("product", "", "caller-supplied product identity")
 	service := flags.String("service", "", "caller-supplied service name")
 	state := flags.String("state", "", "caller-supplied port state, for example open; empty means unknown")
-	tls := flags.Bool("tls", false, "known endpoint uses TLS")
+	useTLS := flags.Bool("tls", false, "known endpoint uses TLS")
+	insecureTLS := flags.Bool(insecureTLSFlag, false, insecureTLSHelp)
 	argsJSON := flags.String("args", "{}", "script arguments as a JSON object (at most 64 KiB)")
 	plan := flags.Bool("plan", false, "report selection without executing scripts or probes")
 	moduleInterval := flags.Duration("module-interval", 0, "minimum interval between starts of the same dialect/script per run")
@@ -356,7 +370,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 	if sources > 1 {
 		return fail(errors.New("choose --facts, --facts-jsonl or --pingpp-jsonl"))
 	}
-	target := scribe.Target{Host: *host, IP: *ip, Port: uint16(*port), Protocol: *protocol, Product: *product, Service: *service, State: *state, TLS: *tls}
+	target := scribe.Target{Host: *host, IP: *ip, Port: uint16(*port), Protocol: *protocol, Product: *product, Service: *service, State: *state, TLS: *useTLS}
 	targets := []scribe.Target{target}
 	targetStream := opts.targetStream
 	if targetStream != nil {
@@ -483,14 +497,43 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 	if err != nil {
 		return fail(err)
 	}
-	httpClient, err := httpcap.New(httpcap.Options{Timeout: *timeout})
+	httpOptions := httpcap.Options{Timeout: *timeout}
+	if *insecureTLS || opts.insecureTLS {
+		httpOptions.TLSConfig = &tls.Config{InsecureSkipVerify: true}
+	}
+	httpClient, err := httpcap.New(httpOptions)
 	if err != nil {
 		return fail(err)
 	}
 	defer httpClient.Close()
+	tlsClient, err := tlscap.New(tlscap.Options{Timeout: *timeout})
+	if err != nil {
+		return fail(err)
+	}
+	tlsNegClient, err := tlsnegcap.New(tlsnegcap.Options{Timeout: *timeout})
+	if err != nil {
+		return fail(err)
+	}
 	options := lua54.Options{
-		Limits:    lua54.Limits{CPU: *cpu, Memory: *memory, Timeout: *timeout},
-		Functions: map[string]scribe.Function{"http.get": httpClient.Function, "http.head": httpClient.HeadFunction, "http.post": httpClient.PostFunction, "http.put": httpClient.PutFunction, "http.patch": httpClient.PatchFunction, "smb.negotiate": smbcap.Function, "tcp.exchange": tcpcap.Function, "udp.exchange": udpcap.Function},
+		Limits: lua54.Limits{CPU: *cpu, Memory: *memory, Timeout: *timeout},
+		Functions: map[string]scribe.Function{
+			"amqp.negotiate":        amqpcap.Function,
+			"http.get":              httpClient.Function,
+			"http.head":             httpClient.HeadFunction,
+			"http.patch":            httpClient.PatchFunction,
+			"http.post":             httpClient.PostFunction,
+			"http.put":              httpClient.PutFunction,
+			"mail.capabilities":    mailcap.Function,
+			"smb.negotiate":         smbcap.Function,
+			"ssh.handshake":         sshcap.Function,
+			"tcp.exchange":          tcpcap.Function,
+			"tds.prelogin":          tdscap.Function,
+			"tls.certificate_chain": tlsClient.Function,
+			tlsnegcap.Name:          tlsNegClient.Function,
+			"udp.exchange":          udpcap.Function,
+			"vmware.about":          vmwarecap.Function,
+			"xmpp.features":         xmppcap.Function,
+		},
 	}
 	var runtime scribe.Runtime
 	if opts.runtimeFactory != nil {

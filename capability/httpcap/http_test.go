@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -96,28 +97,77 @@ func TestRedirectIsEvidenceWithoutFollow(t *testing.T) {
 	}
 }
 
-func TestFixedIPPreservesTLSName(t *testing.T) {
-	var gotSNI, gotHost string
+func TestTLSCertificateVerification(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotSNI, gotHost = r.TLS.ServerName, r.Host
 		_, _ = w.Write([]byte("TLS evidence"))
 	}))
 	defer srv.Close()
+	target := fixtureTarget(t, srv.URL)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	for _, tc := range []struct {
+		name        string
+		options     Options
+		wantInvalid bool
+	}{
+		{name: "system roots", wantInvalid: true},
+		{name: "custom roots", options: Options{TLSConfig: &tls.Config{RootCAs: roots}}},
+		{name: "skip verification", options: Options{TLSConfig: &tls.Config{InsecureSkipVerify: true}}},
+		{name: "skip verification without pooling", options: Options{DisableReuse: true, TLSConfig: &tls.Config{InsecureSkipVerify: true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := newClient(t, tc.options).Function(context.Background(), target, []any{"/"})
+			if tc.wantInvalid {
+				var unknownAuthority x509.UnknownAuthorityError
+				if result != nil || !errors.As(err, &unknownAuthority) {
+					t.Fatalf("expected unknown authority error, got %#v, %v", result, err)
+				}
+				return
+			}
+			if err != nil || result.(map[string]any)["body"] != "TLS evidence" {
+				t.Fatalf("got %#v, %v", result, err)
+			}
+		})
+	}
+}
+
+func TestFixedIPPreservesTLSName(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/large-header" {
+			w.Header().Set("X-Large", strings.Repeat("a", 64<<10))
+		}
+		_, _ = io.WriteString(w, r.TLS.ServerName+" "+r.Host+" "+r.TLS.NegotiatedProtocol)
+	}))
+	defer srv.Close()
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	cert := srv.Certificate()
 	if len(cert.DNSNames) == 0 {
 		t.Fatal("TLS fixture has no DNS subject")
 	}
 	target := fixtureTarget(t, srv.URL)
 	target.IP, target.Host = target.Host, cert.DNSNames[0]
-	client := newClient(t, Options{})
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
-	client.transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	if _, err := client.Function(context.Background(), target, []any{"/"}); err != nil {
-		t.Fatal(err)
+	config := &tls.Config{RootCAs: pool, ServerName: "unused.invalid", NextProtos: []string{"http/1.1"}}
+	wantName, wantProtos := config.ServerName, slices.Clone(config.NextProtos)
+	client := newClient(t, Options{TLSConfig: config})
+	for _, host := range []string{target.Host, "alternate." + target.Host, target.Host} {
+		target.Host = host
+		result, err := client.Function(context.Background(), target, []any{"/"})
+		want := host + " " + net.JoinHostPort(host, strconv.Itoa(int(target.Port))) + " http/1.1"
+		if err != nil || result.(map[string]any)["body"] != want {
+			t.Fatalf("expected logical TLS origin %q, got %#v, %v", want, result, err)
+		}
 	}
-	if gotSNI != target.Host || gotHost != net.JoinHostPort(target.Host, strconv.Itoa(int(target.Port))) {
-		t.Fatalf("logical TLS origin lost: SNI=%q Host=%q", gotSNI, gotHost)
+	if config.ServerName != wantName || !slices.Equal(config.NextProtos, wantProtos) {
+		t.Fatalf("caller TLS config changed: ServerName=%q NextProtos=%v", config.ServerName, config.NextProtos)
+	}
+	if result, err := client.Function(context.Background(), target, []any{"/large-header"}); err == nil || result != nil || !strings.Contains(err.Error(), "response headers exceeded") {
+		t.Fatalf("accepted oversized response headers: %#v, %v", result, err)
+	}
+	target.IP = "127.0.0.2"
+	if result, err := client.Function(context.Background(), target, []any{"/"}); err == nil || result != nil {
+		t.Fatalf("request escaped its changed fixed IP: %#v, %v", result, err)
 	}
 }
 

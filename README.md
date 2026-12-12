@@ -136,12 +136,18 @@ Reports are JSONL with a nonzero exit on unsupported references or syntax errors
 
 HTTP mode: run `scribe serve --listen 127.0.0.1:8080`, then send
 `POST /run` with `{"args":["--dialect","sirius","--script","examples/scripts/example.lua","--host","example.internal"]}`
-(replace the script path with an installed script). Arguments use the same flags,
-validation, defaults, and local script files as the CLI. Responses stream the same
+(replace the script path with an installed script). Execution arguments share the
+CLI's validation, defaults, and local script files. Responses stream the same
 JSONL records with `Content-Type: application/x-ndjson`. Validation failures return
 400; execution failures remain structured result records under HTTP 200. Always
 inspect execution status and verdict, and handle interrupted streams as incomplete.
 Other routes return 404 and unsupported methods return 405.
+
+Outgoing HTTPS capability calls verify server certificates by default.
+Use `scribe --insecure-tls` to disable HTTP server certificate verification when
+scanning hosts with self-signed or private-CA certificates. For HTTP mode, use
+`scribe serve --insecure-tls` at startup to apply the setting to every run.
+POST `/run` rejects `--insecure-tls` in request arguments.
 
 This is a trusted-caller service: it has no authentication and permits caller-selected
 local script paths and network targets. Keep it on loopback or behind an authenticated

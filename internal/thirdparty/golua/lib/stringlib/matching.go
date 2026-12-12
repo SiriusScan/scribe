@@ -26,7 +26,9 @@ func find(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 		ptn, err = c.StringArg(1)
 	}
 	if err == nil && c.NArgs() >= 3 {
-		init, err = c.IntArg(2)
+		if !c.Arg(2).IsNil() {
+			init, err = c.IntArg(2)
+		}
 		if err == nil && c.NArgs() >= 4 {
 			plain = rt.Truth(c.Arg(3))
 		}
@@ -199,7 +201,7 @@ func gmatch(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 func gsub(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 	var (
 		s, ptn string
-		n      int64 = -1
+		n      int64
 		repl   rt.Value
 	)
 	err := c.CheckNArgs(3)
@@ -209,8 +211,12 @@ func gsub(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 	if err == nil {
 		ptn, err = c.StringArg(1)
 	}
-	if err == nil && c.NArgs() >= 4 {
-		n, err = c.IntArg(3)
+	if err == nil {
+		if c.NArgs() >= 4 && !c.Arg(3).IsNil() {
+			n, err = c.IntArg(3)
+		} else {
+			n = int64(len(s)) + 1
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -313,14 +319,14 @@ func gsub(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 		sj         int             // Index in s of the first byte not yet copied
 		sb         strings.Builder // Build the result string into this
 		matchCount int64
+		changed    bool
 		allowEmpty = true
 	)
 	// We require memory for the string we build as we go along.  In order to
 	// save allocations in case there are no substitutions, we do not start
 	// copying the string until one substitution has actually taken place.  This
-	// is achieved by keeping the variable sj the same until bytes are written
-	// in the string builder.
-	for ; matchCount != n; matchCount++ {
+	// is achieved by advancing sj only when a match is replaced.
+	for matchCount < n {
 		captures, usedCPU := pat.Match(string(s), si, t.UnusedCPU())
 		t.RequireCPU(usedCPU)
 		if len(captures) == 0 {
@@ -340,7 +346,9 @@ func gsub(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 				_, _ = sb.WriteString(s[sj:start])
 				_, _ = sb.WriteString(sub)
 				sj = end
+				changed = true
 			}
+			matchCount++
 		}
 		allowEmpty = start >= end
 		if allowEmpty {
@@ -351,7 +359,7 @@ func gsub(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 	}
 	var res rt.Value
 	switch {
-	case sb.Len() == 0:
+	case !changed:
 		// We return the input string to save an allocation.
 		res = c.Arg(0)
 	case sj < len(s):

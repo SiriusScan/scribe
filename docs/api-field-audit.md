@@ -18,7 +18,7 @@ observations. They never establish a negative vulnerability assessment.
 | Module, Index | Detached metadata, nil match warnings, constructor requirement; selection tests |
 | Event, VersionInfo | Versioned observations, callback errors, module provenance and unavailable metadata; observability/version tests |
 | adapter/pingpp | Wire schema, endpoint states, confirmed noncontradictory identity, bounded reader; adapter fixtures |
-| capability/httpcap | Constructor-only client, ten-second/1 MiB defaults, bounded endpoint requests; HTTP capability tests |
+| capability/httpcap | Constructor-only client, ten-second/1 MiB defaults, bounded endpoint requests, nil `TLSConfig` verifies using system roots; HTTP capability tests |
 | capability/tcpcap | No exported fields; five-second/64 KiB exchange, TLS validation, EOF semantics; TCP fixtures |
 | capability/localcap | No exported fields; rooted regular files, byte/entry ceilings, unsupported-platform errors; local capability fixtures and cross-compilation |
 | compat | Pinned cases, required assertions, counts and empty report behavior; manifest/report tests |

@@ -2,6 +2,8 @@
 
 ## Unreleased — v1.2.0
 
+- Allow Go embedders to configure HTTP TLS trust and add `--insecure-tls` for CLI runs and server startup.
+- Align external SDK cancellation acceptance with terminal records for unstarted tasks.
 - Add optional real ping++ TCP emitter-to-adapter acceptance.
 - Extend product clean guards to PostgreSQL, MongoDB, Apache, IIS, Exim and Dovecot.
 - Execute real emitter output through the CLI and Lua, asserting complete terminal JSONL and explicit verdict.

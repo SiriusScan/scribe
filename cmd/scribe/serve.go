@@ -19,7 +19,13 @@ import (
 
 // runHandler deliberately delegates validation, execution and result encoding to run.
 func runHandler() http.Handler {
-	svc, err := newHTTPService(defaultServicePolicy(), nil, nil)
+	return runHandlerWithInsecureTLS(false)
+}
+
+func runHandlerWithInsecureTLS(insecureTLS bool) http.Handler {
+	policy := defaultServicePolicy()
+	policy.InsecureTLS = insecureTLS
+	svc, err := newHTTPService(policy, nil, nil)
 	if err != nil {
 		panic(err)
 	}
@@ -77,6 +83,11 @@ func (s *httpService) handler() http.Handler {
 			return
 		}
 		for _, arg := range request.Args {
+			name, _, _ := strings.Cut(arg, "=")
+			if name == "--"+insecureTLSFlag || name == "-"+insecureTLSFlag {
+				http.Error(w, "--"+insecureTLSFlag+" must be set at server startup", http.StatusBadRequest)
+				return
+			}
 			if arg == "serve" || arg == "--version" || arg == "-version" || arg == "--help" || arg == "-help" || arg == "-h" {
 				http.Error(w, "expected execution arguments", http.StatusBadRequest)
 				return
@@ -97,6 +108,7 @@ func (s *httpService) handler() http.Handler {
 			hasFacts:       request.Facts != nil,
 			targetStream:   targetStream,
 			policy:         &s.policy,
+			insecureTLS:    s.policy.InsecureTLS,
 			runtimeFactory: s.runtimeFactory,
 			wrapRuntime:    s.wrapRuntime,
 			onPolicyError:  func(err *policyViolationError) { policyErr = err },
@@ -229,6 +241,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	flags := flag.NewFlagSet("scribe serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
+	insecureTLS := flags.Bool(insecureTLSFlag, false, insecureTLSHelp)
 	maxRequests := flags.Int("max-requests", defaults.MaxRequests, "maximum simultaneous accepted POST /run batches, 1-256")
 	maxInvocations := flags.Int("max-invocations", defaults.MaxInvocations, "maximum aggregate concurrent script invocations across all requests, 1-256")
 	requestTimeout := flags.Duration("request-timeout", defaults.RequestTimeout, "wall-clock deadline covering preparation and execution of each POST /run request")
@@ -252,6 +265,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		ShutdownTimeout: *shutdownTimeout,
 		MaxCPU:          *maxCPU,
 		MaxMemory:       *maxMemory,
+		InsecureTLS:     *insecureTLS,
 	}
 	if err := policy.validate(); err != nil {
 		fmt.Fprintf(stderr, "scribe serve: %v\n", err)

@@ -63,6 +63,14 @@ endpoint. TLS is selected by `Target.TLS`; a fixed IP preserves logical Host and
 TLS server name. It returns `{status, headers, body}`. Header names are lowercase
 and values are arrays of strings. Non-2xx responses remain observations.
 
+HTTPS verifies server certificates using system roots by default. Go embedders
+can set `httpcap.Options.TLSConfig` to a `*tls.Config` with `RootCAs` for an
+internal CA. `httpcap.New` clones the config and uses the logical target host
+for certificate verification and SNI. The CLI's `--insecure-tls` flag disables
+HTTP server certificate verification for scanning hosts with self-signed or
+private-CA certificates. For `scribe serve`, set the flag at process startup.
+The HTTP response shape and explicit verdict contract apply in either mode.
+
 Absolute URLs, alternate authorities, fragments, and redirects are not followed.
 There is no ambient proxy, authentication, cookie jar, or automatic compression.
 The capability defaults to a 10-second request timeout, 1 MiB body limit, and
@@ -135,6 +143,20 @@ completed (action returned successfully), skipped (rule did not match), and
 error (execution failed, including unsupported APIs). Errors, skips, and NSE
 output always have unknown verdicts. Completed alone does not establish health.
 
+### Mail capabilities
+
+The CLI registers `sirius.call("mail.capabilities")`. Embedders register
+`mailcap.Function` (or `mailcap.New(options)`) under that name. The capability
+opens one bounded TCP connection to the selected endpoint (with TLS when
+`Target.TLS` is true), reads the live server greeting, issues at most one
+unauthenticated capability command (`EHLO`, `A001 CAPABILITY`, or `CAPA`) and
+closes cleanly without logging in or sending mail. It returns structured fields
+(`protocol`, `encrypted`, `greeting_ok`, `capabilities_complete`,
+`upgrade_offered`, `login_disabled`, `password_mechanisms`, `auth_mechanisms`,
+`capability_count`, `bytes_received`, `observed_at_unix`, and optional
+`reply_code`, `failure_reason`, `tls_verified`, `tls_version`) without exposing
+raw banners or replies.
+
 ### Raw TCP and TLS
 
 The CLI registers `sirius.call("tcp.exchange", payload)`. Embedders register
@@ -152,6 +174,39 @@ version, cipher_suite, subject, issuer, not_before and not_after for the leaf
 certificate. Verification failures are errors. There is no insecure TLS mode,
 persistent socket handle, or NSE socket emulation.
 
+### TLS certificate-chain inspection
+
+The CLI also registers `sirius.call("tls.certificate_chain", options)` via
+`capability/tlscap`. Each call dials the task's explicit TCP endpoint, performs
+one ordinary TLS handshake (without sending application data or making remote
+AIA, CRL, or OCSP requests), and returns bounded, locally evaluated X.509 facts:
+leaf and presented-chain metadata (up to 16 certificates), observation clock,
+local path-trust validation against the system root store or explicit PEM trust
+anchors, SAN hostname verification, chain order and extraneous-certificate
+checks, RFC 5280 constraint checks, ROCA RSA modulus fingerprinting, embedded
+NUL common-name detection, and local verification of any server-stapled OCSP
+response. The optional options table accepts only policy and trust configuration
+(`sni`, `expected_name`, `trust_store_id`, `trust_store_mode`, `trust_anchors_pem`,
+`known_shared_key_record_id`). Known shared-key records are host-owned (`Options.KnownSharedKeys`)
+and evaluated strictly against the presented leaf certificate/SPKI; callers cannot supply
+arbitrary shared-key fingerprints or provenance labels.
+
+### Single-handshake TLS protocol negotiation
+
+The CLI registers `sirius.call("tls.negotiation", options)` backed by
+`capability/tlsnegcap`. Embedders register `tlsnegcap.Function` or a client
+built with `tlsnegcap.New(tlsnegcap.Options{...})`. It requires an explicit TLS
+TCP target (`Target.Protocol == "tcp"`, `Target.Port > 0`, `Target.TLS == true`)
+and accepts at most one options map with an optional DNS `sni`; unknown or
+forged options are rejected before dialing. Each call performs one ordinary
+standard-library `crypto/tls` handshake advertising TLS 1.0 through TLS 1.3
+with default standard-library cipher suites (no fallback enumeration, SSLv2/SSLv3,
+renegotiation probing, or forced weak suites), closes immediately without
+sending application data, and returns bounded negotiated-protocol fields
+(`observation_complete`, `observed_at_unix`, `protocol`, `tls_version`,
+`tls_version_code`, `suite`, `cipher_suite`, `cipher_suite_code`, `bulk_cipher`,
+`block_bits`, `effective_key_bits`, `dh_bits`, `offered_min_version`,
+`offered_max_version`, `sni`).
 
 HTTP callers may supply inline source with `scripts`. Each entry requires a
 nonempty `id` and `source`; `--script` is optional when inline scripts are

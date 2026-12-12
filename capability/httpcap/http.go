@@ -3,6 +3,7 @@ package httpcap
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"math"
@@ -22,7 +23,7 @@ const (
 	defaultMaxBodyBytes = int64(1 << 20)
 )
 
-// Options bounds each request. Zero fields use finite defaults.
+// Options configures bounded HTTP requests. Zero fields use defaults.
 type Options struct {
 	// Timeout bounds the complete HTTP request; zero uses ten seconds, negative is invalid.
 	Timeout time.Duration
@@ -30,6 +31,9 @@ type Options struct {
 	MaxBodyBytes int64
 	// DisableReuse forces a fresh connection for each request.
 	DisableReuse bool
+	// TLSConfig configures HTTPS. Nil verifies server certificates using system roots.
+	// New clones a non-nil config and uses the target host for verification and SNI.
+	TLSConfig *tls.Config
 }
 
 // Client grants GET, HEAD and POST requests only to the endpoint supplied by the caller.
@@ -62,6 +66,11 @@ func New(options Options) (*Client, error) {
 	if options.MaxBodyBytes == 0 {
 		options.MaxBodyBytes = defaultMaxBodyBytes
 	}
+	tlsConfig := options.TLSConfig.Clone()
+	if tlsConfig != nil {
+		// Let the transport derive ServerName from each request's logical host.
+		tlsConfig.ServerName = ""
+	}
 	dialer := &net.Dialer{Timeout: options.Timeout, KeepAlive: -1}
 	transport := &http.Transport{
 		// A nil Proxy deliberately ignores HTTP_PROXY and HTTPS_PROXY.
@@ -69,6 +78,7 @@ func New(options Options) (*Client, error) {
 		DisableKeepAlives: options.DisableReuse,
 		MaxIdleConns:      2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 32,
 		DisableCompression:     true,
+		TLSClientConfig:        tlsConfig,
 		TLSHandshakeTimeout:    options.Timeout,
 		ResponseHeaderTimeout:  options.Timeout,
 		IdleConnTimeout:        options.Timeout,
@@ -122,13 +132,13 @@ func (c *Client) Function(ctx context.Context, target scribe.Target, args []any)
 
 // HeadFunction implements the exact "http.head" capability. It accepts the same
 // origin-form path as Function and returns status, headers and an empty body.
-// Endpoint confinement, verified TLS and finite request limits are shared.
+// Endpoint confinement, TLS settings and finite request limits are shared.
 func (c *Client) HeadFunction(ctx context.Context, target scribe.Target, args []any) (any, error) {
 	return c.request(ctx, target, args, http.MethodHead)
 }
 
 // PostFunction implements exact http.post with path, string body and optional
-// headers. It shares endpoint confinement, verified TLS and response limits.
+// headers. It shares endpoint confinement, TLS settings and response limits.
 func (c *Client) PostFunction(ctx context.Context, target scribe.Target, args []any) (any, error) {
 	return c.bodyFunction(ctx, target, args, http.MethodPost)
 }
@@ -139,7 +149,7 @@ func (c *Client) PutFunction(ctx context.Context, target scribe.Target, args []a
 }
 
 // PatchFunction implements exact http.patch with bounded body and optional headers.
-// It shares endpoint confinement, verified TLS and response limits with POST.
+// It shares endpoint confinement, TLS settings and response limits with POST.
 func (c *Client) PatchFunction(ctx context.Context, target scribe.Target, args []any) (any, error) {
 	return c.bodyFunction(ctx, target, args, http.MethodPatch)
 }

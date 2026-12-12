@@ -484,6 +484,8 @@ adapter/pingpp: type Reader struct {
 	// contains filtered or unexported fields
 }
 
+capability/amqpcap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
 capability/httpcap: func (c *Client) Close()
 
 capability/httpcap: func (c *Client) Function(ctx context.Context, target scribe.Target, args []any) (any, error)
@@ -508,6 +510,8 @@ capability/httpcap: type Options struct {
 	MaxBodyBytes int64
 
 	DisableReuse bool
+
+	TLSConfig *tls.Config
 }
 
 capability/localcap: const MaxBytes = 64 << 10
@@ -515,6 +519,42 @@ capability/localcap: const MaxBytes = 64 << 10
 capability/localcap: const MaxEntries = 1024
 
 capability/localcap: func New(directory string) (map[string]scribe.Function, func() error, error)
+
+capability/mailcap: func (o Observation) Map() map[string]any
+
+capability/mailcap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/mailcap: func New(options Options) (scribe.Function, error)
+
+capability/mailcap: func Observe(stream io.ReadWriter, encrypted bool, observedAt time.Time) Observation
+
+capability/mailcap: type Observation struct {
+	Protocol             string
+	Encrypted            bool
+	GreetingOK           bool
+	CapabilitiesComplete bool
+	UpgradeOffered       bool
+	LoginDisabled        bool
+	PasswordMechanisms   []string
+	AuthMechanisms       []string
+	CapabilityCount      int
+	ReplyCode            int
+	FailureReason        string
+	BytesReceived        int64
+	ObservedAtUnix       int64
+	TLSVerified          *bool
+	TLSVersion           int
+}
+
+capability/mailcap: type Options struct {
+	Timeout time.Duration
+
+	GreetingTimeout time.Duration
+
+	TLSConfig *tls.Config
+
+	Now func() time.Time
+}
 
 capability/smbcap: const (
 	DefaultTimeout = 5 * time.Second
@@ -562,9 +602,229 @@ capability/smbcap: type Result struct {
 	BytesRead                int64
 }
 
+capability/sshcap: func (t *tapConn) Read(p []byte) (int, error)
+
+capability/sshcap: func (t *tapConn) Write(p []byte) (int, error)
+
+capability/sshcap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
 capability/tcpcap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
 
+capability/tdscap: const (
+	DefaultTimeout = 5 * time.Second
+
+	MaxResponseBytes = 4096
+
+	MaxResponsePackets = 4
+)
+
+capability/tdscap: func (c *Client) Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/tdscap: func Exchange(stream io.ReadWriter) (PreloginResponse, error)
+
+capability/tdscap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/tdscap: func New(options Options) (*Client, error)
+
+capability/tdscap: func ParsePreloginResponse(payload []byte) (PreloginResponse, error)
+
+capability/tdscap: func PreloginRequest() []byte
+
+capability/tdscap: func ReadPreloginResponse(r io.Reader) (PreloginResponse, error)
+
+capability/tdscap: type Client struct {
+	// contains filtered or unexported fields
+}
+
+capability/tdscap: type Options struct {
+	Timeout time.Duration
+
+	TLSConfig func(serverName string) *tls.Config
+}
+
+capability/tdscap: type PreloginResponse struct {
+	Major               uint8
+	Minor               uint8
+	Build               uint16
+	Subbuild            uint16
+	Version             string
+	HasEncryption       bool
+	EncryptionCode      uint8
+	EncryptionMode      string
+	HasInstanceValidity bool
+	InstanceValidity    uint8
+	HasMARS             bool
+	MARS                uint8
+	HasFedAuthRequired  bool
+	FedAuthRequired     uint8
+	HasNonce            bool
+	UnknownTokens       []uint8
+	PacketLength        int
+	PacketCount         int
+}
+
+capability/tlscap: const (
+	Name = "tls.certificate_chain"
+)
+
+capability/tlscap: func (c *Client) Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/tlscap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/tlscap: func New(options Options) (*Client, error)
+
+capability/tlscap: type Client struct {
+	// contains filtered or unexported fields
+}
+
+capability/tlscap: type Options struct {
+	Timeout time.Duration
+
+	Now func() time.Time
+
+	Roots *x509.CertPool
+
+	TrustStoreID string
+
+	RootCerts []*x509.Certificate
+
+	KnownSharedKeys []SharedKeyRecord
+}
+
+capability/tlscap: type SharedKeyRecord struct {
+	RecordID     string
+	Source       string
+	ListRevision string
+	CertSHA256   string
+	SPKISHA256   string
+}
+
+capability/tlsnegcap: const (
+	Name = "tls.negotiation"
+)
+
+capability/tlsnegcap: func (c *Client) Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/tlsnegcap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/tlsnegcap: func New(options Options) (*Client, error)
+
+capability/tlsnegcap: type Client struct {
+	// contains filtered or unexported fields
+}
+
+capability/tlsnegcap: type Options struct {
+	Timeout time.Duration
+
+	Now func() time.Time
+}
+
 capability/udpcap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/vmwarecap: const (
+	DefaultTimeout = 5 * time.Second
+
+	MaxResponseBytes = 65536
+
+	DefaultEndpointPath = "/sdk"
+
+	SOAPAction = "urn:vim25/5.0"
+)
+
+capability/vmwarecap: func (c *Client) Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/vmwarecap: func (e *SOAPFaultError) Error() string
+
+capability/vmwarecap: func CanonicalRequest() []byte
+
+capability/vmwarecap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/vmwarecap: func New(options Options) (*Client, error)
+
+capability/vmwarecap: func ParseRetrieveServiceContentResponse(body []byte) (AboutInfo, error)
+
+capability/vmwarecap: type AboutInfo struct {
+	Name                  string
+	FullName              string
+	Vendor                string
+	Version               string
+	PatchLevel            string
+	Build                 string
+	LocaleVersion         string
+	LocaleBuild           string
+	OSType                string
+	ProductLineID         string
+	APIType               string
+	APIVersion            string
+	LicenseProductName    string
+	LicenseProductVersion string
+	InstanceUUIDPresent   bool
+	UnknownFieldCount     int
+}
+
+capability/vmwarecap: type Client struct {
+	// contains filtered or unexported fields
+}
+
+capability/vmwarecap: type Options struct {
+	Timeout time.Duration
+
+	TLSConfig func(serverName string) *tls.Config
+}
+
+capability/vmwarecap: type SOAPFaultError struct {
+	FaultCode   string
+	FaultString string
+}
+
+capability/vmwarecap: var ErrMissingAbout = errors.New("vmware RetrieveServiceContent response missing about block")
+
+capability/xmppcap: const (
+	DefaultTimeout = 5 * time.Second
+
+	DefaultMaxReadBytes int64 = 64 << 10
+
+	MaxReadBytesLimit int64 = 256 << 10
+)
+
+capability/xmppcap: func (c *Client) Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/xmppcap: func (l *countingLimitReader) Read(p []byte) (int, error)
+
+capability/xmppcap: func Function(ctx context.Context, target scribe.Target, args []any) (any, error)
+
+capability/xmppcap: func New(options Options) (*Client, error)
+
+capability/xmppcap: func ParseStreamFeatures(r io.Reader, maxReadBytes int64) (out Features)
+
+capability/xmppcap: type Client struct {
+	// contains filtered or unexported fields
+}
+
+capability/xmppcap: type Features struct {
+	ProtocolValid         bool
+	FeaturesComplete      bool
+	Truncated             bool
+	Contradictory         bool
+	StreamRole            string
+	StreamVersion         string
+	StartTLSOffered       bool
+	StartTLSRequired      bool
+	StartTLSOptional      bool
+	SASLMechanismsPresent bool
+	SASLMechanisms        []string
+	StreamError           string
+	ErrorCode             string
+	BytesRead             int64
+}
+
+capability/xmppcap: type Options struct {
+	Timeout time.Duration
+
+	MaxReadBytes int64
+
+	TLSConfig *tls.Config
+}
 
 compat: const (
 	Completion       Disposition = "completed"
