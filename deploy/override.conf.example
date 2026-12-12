@@ -1,0 +1,15 @@
+# Explicit machine-local systemd drop-in example.
+# Install to /etc/systemd/system/scribe.service.d/override.conf
+# (for example via DROPIN=deploy/override.conf.example on initial setup;
+# subsequent upgrades preserve an existing machine-local drop-in automatically).
+# Adjust User, Group, WorkingDirectory, and --listen for your host environment.
+[Service]
+DynamicUser=no
+User=scribe
+Group=scribe
+StateDirectory=
+ProtectSystem=full
+ProtectHome=no
+WorkingDirectory=/var/lib/scribe
+ExecStart=
+ExecStart=/usr/local/bin/scribe serve --listen 127.0.0.1:18081

@@ -4,20 +4,14 @@ import (
 	"bytes"
 	"context"
 	"net"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
+
+	"github.com/SiriusScan/scribe/internal/pingpprepo"
 )
 
 func TestRealEmitter(t *testing.T) {
-	repo := os.Getenv("PINGPP_REPO")
-	if repo == "" {
-		t.Skip("set PINGPP_REPO to enable the external ping++ emitter integration")
-	}
-	if _, err := os.Stat(filepath.Join(repo, "cmd/pingpp-scan/main.go")); err != nil {
-		t.Fatalf("PINGPP_REPO must point to a ping++ checkout: %v", err)
-	}
+	repo := pingpprepo.Require(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

@@ -56,7 +56,7 @@ func find(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 			t.Push1(next, rt.IntValue(int64(start+len(ptn))))
 		}
 	default:
-		pat, err := pattern.New(string(ptn))
+		pat, err := compilePattern(t, ptn)
 		if err != nil {
 			return nil, err
 		}
@@ -97,7 +97,7 @@ func match(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 		si = 0
 	}
 	next := c.Next()
-	pat, ptnErr := pattern.New(string(ptn))
+	pat, ptnErr := compilePattern(t, ptn)
 	if ptnErr != nil {
 		return nil, ptnErr
 	}
@@ -155,7 +155,7 @@ func gmatch(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 	if err != nil {
 		return nil, err
 	}
-	pat, ptnErr := pattern.New(string(ptn))
+	pat, ptnErr := compilePattern(t, ptn)
 	if ptnErr != nil {
 		return nil, ptnErr
 	}
@@ -222,7 +222,7 @@ func gsub(t *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
 		return nil, err
 	}
 	repl = c.Arg(2)
-	pat, ptnErr := pattern.New(string(ptn))
+	pat, ptnErr := compilePattern(t, ptn)
 	if ptnErr != nil {
 		return nil, ptnErr
 	}

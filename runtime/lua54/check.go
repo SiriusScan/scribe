@@ -33,6 +33,11 @@ func Check(script scribe.Script) error {
 			m := rt.NewTable()
 			vm.SetEnv(m, "call", rt.BoolValue(true))
 			modules["sirius"] = rt.TableValue(m)
+			rm := rt.NewTable()
+			vm.SetEnv(rm, "parse", rt.BoolValue(true))
+			vm.SetEnv(rm, "compare", rt.BoolValue(true))
+			vm.SetEnv(rm, "match_rules", rt.BoolValue(true))
+			modules["release"] = rt.TableValue(rm)
 		}
 		if _, err := vm.CompileAndLoadLuaChunk(script.ID, script.Source, rt.TableValue(vm.GlobalEnv())); err != nil {
 			return err
@@ -77,6 +82,9 @@ func Check(script scribe.Script) error {
 			}
 		}
 		for i := 0; i+2 < len(ts); i++ {
+			if i > 0 && (ts[i-1].Type == token.SgDot || ts[i-1].Type == token.SgColon) {
+				continue
+			}
 			name, ok := aliases[string(ts[i].Lit)]
 			if !ok || ts[i].Type != token.IDENT {
 				continue

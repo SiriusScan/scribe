@@ -171,6 +171,8 @@ func (r *runtime) Execute(ctx context.Context, task scribe.Task) (output scribe.
 			setFunction(vm, module, "call", r.capability(ctx, task, &denied), 1, true)
 			modules["sirius"] = rt.TableValue(module)
 			vm.SetEnv(vm.GlobalEnv(), "sirius", modules["sirius"])
+			modules["release"] = loadReleaseLibrary(vm)
+			vm.SetEnv(vm.GlobalEnv(), "release", modules["release"])
 		} else if err := loadNSE(ctx, vm, task, modules); err != nil {
 			return execdiag.At(err, execdiag.Initialize)
 		}
@@ -357,7 +359,12 @@ func runNative(ctx context.Context, vm *rt.Runtime, task scribe.Task, value rt.V
 		return scribe.Output{}, errors.New("Sirius script api_version must be 1")
 	}
 	converter := newConversion(ctx, vm)
-	target, err := converter.toLua(map[string]any{"host": task.Target.Host, "ip": task.Target.IP, "port": int(task.Target.Port), "protocol": task.Target.Protocol, "service": task.Target.Service, "product": task.Target.Product, "version": task.Target.Version, "state": task.Target.State, "tls": task.Target.TLS}, 0)
+	target, err := converter.toLua(map[string]any{
+		"host": task.Target.Host, "ip": task.Target.IP, "port": int(task.Target.Port),
+		"protocol": task.Target.Protocol, "state": task.Target.State, "tls": task.Target.TLS,
+		"service": task.Target.Service, "product": task.Target.Product, "version": task.Target.Version,
+		"confidence": task.Target.Confidence,
+	}, 0)
 	if err != nil {
 		return scribe.Output{}, err
 	}

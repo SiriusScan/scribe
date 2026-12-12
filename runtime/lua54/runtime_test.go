@@ -69,6 +69,24 @@ end}`)
 	}
 }
 
+func TestNativeIdentityConfidence(t *testing.T) {
+	rt := native(t, Options{})
+	input := task(scribe.Sirius, `return {
+      api_version = 1,
+      rule = function(target, args) return target.confidence == args.expected end,
+      action = function(target, args) return {data = {matches = target.confidence == args.expected}} end
+    }`)
+	for _, score := range []float64{0, 0.85, 1} {
+		input.Target.Confidence = score
+		input.Script.Args = map[string]any{"expected": score}
+		output, err := rt.Execute(context.Background(), input)
+		data, _ := output.Data.(map[string]any)
+		if err != nil || output.Skipped || data["matches"] != true {
+			t.Fatalf("confidence %v: output=%+v err=%v", score, output, err)
+		}
+	}
+}
+
 func TestNativeFailures(t *testing.T) {
 	runtime := native(t, Options{})
 	for _, test := range []struct{ name, source, message string }{
