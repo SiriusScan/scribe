@@ -19,6 +19,9 @@ opened. `make stage`, `make validate-service` and `make activate-service` refuse
 same unit earlier, before any live file changes. They accept only `localhost`,
 `127.x.x.x` and `[::1]` as loopback, so write one of those.
 
+They also need to read the options, so write `ExecStart` on one line with every option
+spelled out, and load the token with `LoadCredential` and a plain absolute path.
+
 ## What is checked, in order
 
 Every request passes these checks before it takes a request slot:

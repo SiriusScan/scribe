@@ -99,6 +99,8 @@ func TestValidationRefusesUnauthenticatedRemoteListener(t *testing.T) {
 		{"--listen 0.0.0.0:18081 --allow-unauthenticated-remote=false", false},
 		{"--listen 0.0.0.0:18081 --token-file=", false},
 		{"--listen 0.0.0.0:18081 --token-file", false},
+		{"\\\n --listen=0.0.0.0:18081 --token-file=/etc/scribe/token", false},
+		{"--token-file /etc/scribe/token $SCRIBE_ARGS", false},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			dir := t.TempDir()
@@ -107,6 +109,12 @@ func TestValidationRefusesUnauthenticatedRemoteListener(t *testing.T) {
 			out, err := runDeploy(t, env, "stage", "--destdir", filepath.Join(dir, "stage"), "--binary", fakeBin, "--dropin", dropin)
 			if tc.ok != (err == nil) {
 				t.Fatalf("ok=%v, got err=%v out=%s", tc.ok, err, out)
+			}
+			if strings.ContainsAny(tc.args, "\n") || strings.Contains(tc.args, "$SCRIBE_ARGS") {
+				if !strings.Contains(out, "line continuation") && !strings.Contains(out, "cannot be checked") {
+					t.Fatalf("unclear refusal: %s", out)
+				}
+				return
 			}
 			if !tc.ok && !strings.Contains(out, "--token-file") {
 				t.Fatalf("refusal does not name --token-file: %s", out)
@@ -271,6 +279,25 @@ func TestOnlyTheTokenCredentialMustBePrivate(t *testing.T) {
 		writeTestFile(t, tokenPath, testToken+"\n", 0644)
 		if out, err := validate(tokenFile); err == nil || !strings.Contains(out, "accessible to other users") || !strings.Contains(out, "etc/scribe/token") {
 			t.Fatalf("%s: public token was accepted: err=%v out=%s", tokenFile, err, out)
+		}
+	}
+}
+
+func TestUnclearTokenSourceIsRefused(t *testing.T) {
+	requireUnixShell(t)
+	host := filepath.Join(t.TempDir(), "host")
+	seedInstalledV1(t, host, "/usr/local", "")
+	writeTestFile(t, filepath.Join(host, "etc/scribe/token"), testToken+"\n", 0644)
+	dropin := filepath.Join(host, "etc/systemd/system/scribe.service.d/override.conf")
+	for _, tc := range []struct{ creds, tokenFile, want string }{
+		{"LoadCredential=token:/etc/scribe/token", "${SCRIBE_TOKEN_FILE}", "accessible to other users"},
+		{"LoadCredential=token:%E/scribe/token", "${CREDENTIALS_DIRECTORY}/token", "absolute path"},
+		{"SetCredential=token:inline-value", "${CREDENTIALS_DIRECTORY}/token", "SetCredential"},
+	} {
+		writeTestFile(t, dropin, "[Service]\n"+tc.creds+"\nExecStart=\nExecStart=/usr/local/bin/scribe serve --listen 192.0.2.10:18081 --token-file "+tc.tokenFile+"\n", 0644)
+		out, err := runDeploy(t, nil, "validate", "--root", host, "--check-host")
+		if err == nil || !strings.Contains(out, tc.want) || strings.Contains(out, "inline-value") {
+			t.Errorf("%s: err=%v out=%s", tc.creds, err, out)
 		}
 	}
 }

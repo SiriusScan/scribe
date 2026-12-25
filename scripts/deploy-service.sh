@@ -464,6 +464,10 @@ validate_deployment() {
 			key = trim(substr(t, 1, eq - 1))
 			val = trim(substr(t, eq + 1))
 			if (section == "Service") {
+				# This parser reads one line at a time; a continued line could hide flags.
+				if (t ~ /\\$/) {
+					err("line continuation is not supported in [Service]; write " key "= on one line (" FILENAME " line " FNR ")")
+				}
 				if (key == "Type") {
 					svc_type = val
 				} else if (key == "DynamicUser") {
@@ -489,6 +493,12 @@ validate_deployment() {
 						cred_count = 0
 					} else {
 						creds[++cred_count] = val
+					}
+				} else if (key == "SetCredential" || key == "SetCredentialEncrypted") {
+					if (val == "") {
+						delete inline_creds
+					} else {
+						inline_creds[substr(val, 1, index(val ":", ":") - 1)] = 1
 					}
 				} else if (key == "ExecStart") {
 					if (val == "") {
@@ -523,6 +533,9 @@ validate_deployment() {
 			for (i = 3; i <= n; i++) {
 				arg = parts[i]
 				gsub(/["\047]/, "", arg)
+				if (substr(arg, 1, 1) == "$") {
+					err("ExecStart argument " arg " cannot be checked; write the scribe options out in ExecStart")
+				}
 				if (arg !~ /^--?[a-z]/) {
 					continue
 				}
@@ -588,11 +601,24 @@ validate_deployment() {
 			if (index(token_file, "${CREDENTIALS_DIRECTORY}/") == 1 || index(token_file, "%d/") == 1) {
 				token_cred = substr(token_file, index(token_file, "/") + 1)
 			}
+			if (token_cred in inline_creds) {
+				err("the token must not be written in the unit with SetCredential; use LoadCredential=" token_cred ":PATH with a private file")
+			}
+			# A token path that names no known source could be any of the credentials.
+			token_known = (token_file == "" || substr(token_file, 1, 1) == "/")
+			for (i = 1; i <= cred_count; i++) {
+				if (token_cred != "" && index(creds[i], token_cred ":") == 1) {
+					token_known = 1
+				}
+			}
 			for (i = 1; i <= cred_count; i++) {
 				sep = index(creds[i], ":")
 				path = substr(creds[i], sep + 1)
+				is_token = (!token_known || (token_cred != "" && substr(creds[i], 1, sep - 1) == token_cred))
+				if (is_token && (sep == 0 || substr(path, 1, 1) != "/" || path ~ /%/)) {
+					err("LoadCredential=" creds[i] " may hold the token; give it an absolute path without % specifiers")
+				}
 				if (substr(path, 1, 1) == "/") {
-					is_token = (token_cred != "" && substr(creds[i], 1, sep - 1) == token_cred)
 					printf "%s=%s\n", (is_token ? "token_path" : "credential_path"), path
 				}
 			}
