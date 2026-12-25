@@ -74,7 +74,7 @@ func TestEvidenceReceiptLateErrorCLIAndHTTP(t *testing.T) {
 	svc := newFakeService(t, defaultServicePolicy(), rt, makeProducer)
 	rec := httptest.NewRecorder()
 	body := fakePostBody(t, args, nil, inertScript)
-	svc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+	svc.handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("HTTP status = %d, want 200 (body=%q)", rec.Code, rec.Body.String())
 	}
@@ -148,7 +148,7 @@ func TestEvidenceReceiptZeroResultsAndLegacyCompatibility(t *testing.T) {
 
 	// Opt-in evidence-jsonl via HTTP Accept header (without --format flag): returns 200 + zero_results receipt.
 	svc := newFakeService(t, defaultServicePolicy(), rt, emptyProducer)
-	req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, []string{"--dialect", "sirius", "--correlation-id", "zero-http"}, nil, inertScript)))
+	req := newLocalRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, []string{"--dialect", "sirius", "--correlation-id", "zero-http"}, nil, inertScript)))
 	req.Header.Set("Accept", scribe.EvidenceMediaType)
 	rec := httptest.NewRecorder()
 	svc.handler().ServeHTTP(rec, req)
@@ -171,7 +171,7 @@ func TestEvidenceReceiptZeroResultsAndLegacyCompatibility(t *testing.T) {
 		t.Fatalf("legacy zero-record CLI changed: code=%d out=%q err=%q", legacyCode, legacyOut.String(), legacyErr.String())
 	}
 	legacyRec := httptest.NewRecorder()
-	svc.handler().ServeHTTP(legacyRec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, []string{"--dialect", "sirius"}, nil, inertScript))))
+	svc.handler().ServeHTTP(legacyRec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, []string{"--dialect", "sirius"}, nil, inertScript))))
 	if legacyRec.Code != http.StatusBadRequest {
 		t.Fatalf("legacy zero-record HTTP status=%d, want 400", legacyRec.Code)
 	}
@@ -190,7 +190,7 @@ func TestEvidenceReceiptCleanSuccessEventsAndPerResultIndependence(t *testing.T)
 	svc := newFakeService(t, defaultServicePolicy(), rt, nil)
 	args := []string{"--dialect", "sirius", "--events", "--summary", "--format", "evidence-jsonl", "--correlation-id", "ev-corr"}
 	rec := httptest.NewRecorder()
-	svc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, args, targets, inertScript))))
+	svc.handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, args, targets, inertScript))))
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != scribe.EvidenceMediaType {
 		t.Fatalf("status=%d ct=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}
@@ -300,7 +300,7 @@ func TestEvidenceReceiptCancellations(t *testing.T) {
 		svc := newFakeService(t, policy, rt, nil)
 		rec := httptest.NewRecorder()
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--concurrency", "1", "--format", "evidence-jsonl", "--correlation-id", "http-dl"}, facts, inertScript)
-		svc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		svc.handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
 		}
@@ -327,7 +327,7 @@ func TestEvidenceReceiptCancellations(t *testing.T) {
 		go func() {
 			rec := httptest.NewRecorder()
 			body := fakePostBody(t, []string{"--dialect", "sirius", "--concurrency", "1", "--format", "evidence-jsonl"}, facts, inertScript)
-			svc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)).WithContext(clientCtx))
+			svc.handler().ServeHTTP(rec, newLocalRequestContext(clientCtx, http.MethodPost, "/run", bytes.NewReader(body)))
 			recCh <- rec
 		}()
 		<-started
@@ -358,7 +358,7 @@ func TestEvidenceReceiptCancellations(t *testing.T) {
 		go func() {
 			rec := httptest.NewRecorder()
 			body := fakePostBody(t, []string{"--dialect", "sirius", "--concurrency", "1", "--format", "evidence-jsonl"}, facts, inertScript)
-			svc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+			svc.handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 			recCh <- rec
 		}()
 		<-started
@@ -396,11 +396,11 @@ func (w *failingAfterNWrites) Write(p []byte) (int, error) {
 }
 
 type failingResponseWriter struct {
-	header      http.Header
-	code        int
-	writer      *failingAfterNWrites
-	flushErr    error
-	flushCalls  int
+	header     http.Header
+	code       int
+	writer     *failingAfterNWrites
+	flushErr   error
+	flushCalls int
 }
 
 func (w *failingResponseWriter) Header() http.Header         { return w.header }
@@ -465,7 +465,7 @@ func TestEvidenceReceiptBrokenWriterDoesNotContinueOrSynthesizeReceipt(t *testin
 		fw := &failingAfterNWrites{limit: 1}
 		rw := &failingResponseWriter{header: make(http.Header), writer: fw}
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--concurrency", "1", "--summary", "--format", "evidence-jsonl"}, facts, inertScript)
-		svc.handler().ServeHTTP(rw, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		svc.handler().ServeHTTP(rw, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if rw.code != http.StatusOK || fw.afterError != 0 || rw.flushCalls != 1 {
 			t.Fatalf("code=%d afterError=%d flushCalls=%d", rw.code, fw.afterError, rw.flushCalls)
 		}
@@ -480,7 +480,7 @@ func TestEvidenceReceiptBrokenWriterDoesNotContinueOrSynthesizeReceipt(t *testin
 		fw := &failingAfterNWrites{limit: 10}
 		rw := &failingResponseWriter{header: make(http.Header), writer: fw, flushErr: errors.New("flush broken pipe")}
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--concurrency", "1", "--summary", "--format", "evidence-jsonl"}, facts, inertScript)
-		svc.handler().ServeHTTP(rw, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		svc.handler().ServeHTTP(rw, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if rw.code != http.StatusOK || fw.calls != 1 || rw.flushCalls != 1 {
 			t.Fatalf("code=%d writes=%d flushes=%d (expected stop immediately on first flush error)", rw.code, fw.calls, rw.flushCalls)
 		}
@@ -509,7 +509,7 @@ func TestEvidenceReceiptZeroDeliveryHTTPErrorsPreservePreStreamStatus(t *testing
 		})
 		rec := httptest.NewRecorder()
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--summary", "--format", "evidence-jsonl"}, nil, inertScript)
-		svc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		svc.handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status=%d want 400 (body=%q)", rec.Code, rec.Body.String())
 		}
@@ -529,7 +529,7 @@ func TestEvidenceReceiptZeroDeliveryHTTPErrorsPreservePreStreamStatus(t *testing
 		})
 		rec := httptest.NewRecorder()
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--summary", "--format", "evidence-jsonl"}, nil, inertScript)
-		svc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		svc.handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if rec.Code != http.StatusGatewayTimeout {
 			t.Fatalf("status=%d want 504 (body=%q)", rec.Code, rec.Body.String())
 		}
@@ -562,7 +562,7 @@ func TestEvidenceReceiptPreStartValidationAndNegotiation(t *testing.T) {
 	}
 	for _, tc := range badHTTP {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, tc.args, nil, inertScript)))
+			req := newLocalRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, tc.args, nil, inertScript)))
 			if tc.accept != "" {
 				req.Header.Set("Accept", tc.accept)
 			}
@@ -585,7 +585,7 @@ func TestEvidenceReceiptPreStartValidationAndNegotiation(t *testing.T) {
 		return scribe.Output{Verdict: scribe.Unknown}, nil
 	})
 	svcOK := newFakeService(t, defaultServicePolicy(), rtOK, nil)
-	req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, []string{"--dialect", "sirius", "--host", "example.invalid"}, nil, inertScript)))
+	req := newLocalRequest(http.MethodPost, "/run", bytes.NewReader(fakePostBody(t, []string{"--dialect", "sirius", "--host", "example.invalid"}, nil, inertScript)))
 	req.Header.Set("Accept", scribe.EvidenceMediaType+";q=0, application/x-ndjson")
 	rec := httptest.NewRecorder()
 	svcOK.handler().ServeHTTP(rec, req)

@@ -175,7 +175,7 @@ func TestServiceAggregateInvocationCeilingAndPolicyRejection(t *testing.T) {
 	for _, args := range rejectedArgs {
 		rec := httptest.NewRecorder()
 		body := fakePostBody(t, args, nil, inertScript)
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("args=%v: got status %d, want 400 (body=%q)", args, rec.Code, rec.Body.String())
 		}
@@ -190,7 +190,7 @@ func TestServiceAggregateInvocationCeilingAndPolicyRejection(t *testing.T) {
 	// Omitted limits normalize down to the service ceiling.
 	rec := httptest.NewRecorder()
 	body := fakePostBody(t, []string{"--dialect", "sirius", "--host", "fixture.invalid"}, nil, inertScript)
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+	handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("normalized request failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -204,7 +204,7 @@ func TestServiceAggregateInvocationCeilingAndPolicyRejection(t *testing.T) {
 	// Requests can tighten the service policy.
 	rec = httptest.NewRecorder()
 	body = fakePostBody(t, []string{"--dialect", "sirius", "--host", "fixture.invalid", "--concurrency", "1", "--timeout", "2s", "--cpu", "500", "--memory", "2048"}, nil, inertScript)
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+	handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tightened request failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -232,7 +232,7 @@ func TestServiceAggregateInvocationCeilingAndPolicyRejection(t *testing.T) {
 			defer wg.Done()
 			r := httptest.NewRecorder()
 			payload := fakePostBody(t, []string{"--dialect", "sirius", "--concurrency", "2"}, targets, inertScript)
-			handler.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(payload)))
+			handler.ServeHTTP(r, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(payload)))
 			recs[idx] = r
 		}(i, facts)
 	}
@@ -319,7 +319,7 @@ func TestServiceRequestDeadlineClientCancelAndNoAdmissionLeak(t *testing.T) {
 		start := time.Now()
 		rec := httptest.NewRecorder()
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--concurrency", "1"}, facts, inertScript)
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		elapsed := time.Since(start)
 		if elapsed > 2*time.Second {
 			t.Fatalf("request deadline stalled: %v", elapsed)
@@ -350,7 +350,7 @@ func TestServiceRequestDeadlineClientCancelAndNoAdmissionLeak(t *testing.T) {
 		blockNext.Store(false)
 		rec2 := httptest.NewRecorder()
 		body2 := fakePostBody(t, []string{"--dialect", "sirius", "--host", "after.invalid"}, nil, inertScript)
-		handler.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body2)))
+		handler.ServeHTTP(rec2, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body2)))
 		if rec2.Code != http.StatusOK {
 			t.Fatalf("follow-up request failed: %d %s", rec2.Code, rec2.Body.String())
 		}
@@ -397,7 +397,7 @@ func TestServiceRequestDeadlineClientCancelAndNoAdmissionLeak(t *testing.T) {
 		go func() {
 			rec := httptest.NewRecorder()
 			body := fakePostBody(t, []string{"--dialect", "sirius", "--concurrency", "1"}, facts, inertScript)
-			req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)).WithContext(clientCtx)
+			req := newLocalRequestContext(clientCtx, http.MethodPost, "/run", bytes.NewReader(body))
 			handler.ServeHTTP(rec, req)
 			done <- rec
 		}()
@@ -435,13 +435,13 @@ func TestServiceRequestDeadlineClientCancelAndNoAdmissionLeak(t *testing.T) {
 		// Busy + malformed + recovery check.
 		blockNext.Store(false)
 		badRec := httptest.NewRecorder()
-		handler.ServeHTTP(badRec, httptest.NewRequest(http.MethodPost, "/run", strings.NewReader("{bad json")))
+		handler.ServeHTTP(badRec, newLocalRequest(http.MethodPost, "/run", strings.NewReader("{bad json")))
 		if badRec.Code != http.StatusBadRequest {
 			t.Fatalf("malformed JSON got %d, want 400", badRec.Code)
 		}
 		okRec := httptest.NewRecorder()
 		body2 := fakePostBody(t, []string{"--dialect", "sirius", "--host", "after.invalid"}, nil, inertScript)
-		handler.ServeHTTP(okRec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body2)))
+		handler.ServeHTTP(okRec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body2)))
 		if okRec.Code != http.StatusOK {
 			t.Fatalf("recovery request failed: %d %s", okRec.Code, okRec.Body.String())
 		}
@@ -479,7 +479,7 @@ func TestServiceRequestDeadlineClientCancelAndNoAdmissionLeak(t *testing.T) {
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--host", "pre.invalid"}, nil, inertScript)
 		rec := httptest.NewRecorder()
 		delayedBody := &delayedReader{delay: 60 * time.Millisecond, r: bytes.NewReader(body)}
-		deadSvc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", delayedBody))
+		deadSvc.handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", delayedBody))
 		if rec.Code != http.StatusGatewayTimeout {
 			t.Fatalf("pre-stream deadline status=%d, want 504 (body=%q)", rec.Code, rec.Body.String())
 		}
@@ -498,7 +498,7 @@ func TestServiceRequestDeadlineClientCancelAndNoAdmissionLeak(t *testing.T) {
 		cancelledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
 		rec2 := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)).WithContext(cancelledCtx)
+		req := newLocalRequestContext(cancelledCtx, http.MethodPost, "/run", bytes.NewReader(body))
 		cancelSvc.handler().ServeHTTP(rec2, req)
 		if rec2.Code != http.StatusRequestTimeout {
 			t.Fatalf("pre-stream client cancel status=%d, want 408 (body=%q)", rec2.Code, rec2.Body.String())
@@ -624,7 +624,7 @@ func TestServiceBusyRejectionAndShutdownDrain(t *testing.T) {
 		go func() {
 			rec := httptest.NewRecorder()
 			body := fakePostBody(t, []string{"--dialect", "sirius", "--host", "first.invalid"}, nil, inertScript)
-			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+			handler.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 			firstDone <- rec
 		}()
 
@@ -637,7 +637,7 @@ func TestServiceBusyRejectionAndShutdownDrain(t *testing.T) {
 
 		busyRec := httptest.NewRecorder()
 		body := fakePostBody(t, []string{"--dialect", "sirius", "--host", "second.invalid"}, nil, inertScript)
-		handler.ServeHTTP(busyRec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		handler.ServeHTTP(busyRec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if busyRec.Code != http.StatusServiceUnavailable {
 			close(release)
 			t.Fatalf("busy request status=%d, want 503", busyRec.Code)
@@ -655,7 +655,7 @@ func TestServiceBusyRejectionAndShutdownDrain(t *testing.T) {
 
 		// Recovery request succeeds after busy rejection.
 		afterRec := httptest.NewRecorder()
-		handler.ServeHTTP(afterRec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		handler.ServeHTTP(afterRec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if afterRec.Code != http.StatusOK {
 			t.Fatalf("post-busy request failed: %d %s", afterRec.Code, afterRec.Body.String())
 		}
@@ -772,7 +772,7 @@ func TestServiceBusyRejectionAndShutdownDrain(t *testing.T) {
 		}
 		svc.beginShutdown()
 		rec := httptest.NewRecorder()
-		svc.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body)))
+		svc.handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body)))
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("post-shutdown status=%d, want 503", rec.Code)
 		}
@@ -819,7 +819,7 @@ func TestServiceCounterLogsCorrelateWithoutSensitiveData(t *testing.T) {
 	// 1. Policy rejection.
 	rec1 := httptest.NewRecorder()
 	body1 := fakePostBody(t, []string{"--dialect", "sirius", "--host", secretHost, "--ip", secretIP, "--args", secretArg, "--concurrency", "5"}, nil, scripts)
-	handler.ServeHTTP(rec1, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body1)))
+	handler.ServeHTTP(rec1, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body1)))
 	if rec1.Code != http.StatusBadRequest {
 		t.Fatalf("policy rejection status=%d, want 400", rec1.Code)
 	}
@@ -827,7 +827,7 @@ func TestServiceCounterLogsCorrelateWithoutSensitiveData(t *testing.T) {
 	// 2. Request deadline.
 	rec2 := httptest.NewRecorder()
 	body2 := fakePostBody(t, []string{"--dialect", "sirius", "--host", secretHost, "--ip", secretIP, "--args", secretArg}, nil, scripts)
-	handler.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body2)))
+	handler.ServeHTTP(rec2, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body2)))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("deadline request status=%d, want 200", rec2.Code)
 	}
@@ -835,7 +835,7 @@ func TestServiceCounterLogsCorrelateWithoutSensitiveData(t *testing.T) {
 	// 3. Shutdown + post-shutdown rejection.
 	svc.beginShutdown()
 	rec3 := httptest.NewRecorder()
-	handler.ServeHTTP(rec3, httptest.NewRequest(http.MethodPost, "/run", bytes.NewReader(body2)))
+	handler.ServeHTTP(rec3, newLocalRequest(http.MethodPost, "/run", bytes.NewReader(body2)))
 	if rec3.Code != http.StatusServiceUnavailable {
 		t.Fatalf("shutdown rejection status=%d, want 503", rec3.Code)
 	}

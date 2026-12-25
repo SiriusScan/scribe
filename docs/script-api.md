@@ -242,6 +242,12 @@ For example: {"args":["--dialect","sirius","--script","/path/check.lua"],
 "service":"http","product":"example","version":"1.0"}]}.
 Facts are caller assertions, not independently verified observations.
 
+With `scribe serve --script-dir DIR`, script and facts paths in a request must name
+files inside `DIR`, given relative to it or as an absolute path under it; others get
+HTTP 403. Inline scripts and facts are unaffected. A service started with
+`--token-file` also needs an `Authorization: Bearer` header. See
+[service access control](service-security.md).
+
 ### Scanner report envelope v1
 
 The exported report.Map(Result) returns

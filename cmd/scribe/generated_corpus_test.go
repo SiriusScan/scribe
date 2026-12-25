@@ -72,7 +72,7 @@ func TestGeneratedCorpus(t *testing.T) {
 											t.Fatal(err)
 										}
 										rec := httptest.NewRecorder()
-										runHandler().ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+										runHandler().ServeHTTP(rec, newLocalRequest("POST", "/run", bytes.NewReader(body)))
 										if rec.Code != 200 {
 											t.Fatalf("HTTP %d: %s", rec.Code, rec.Body.String())
 										}

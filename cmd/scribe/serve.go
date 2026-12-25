@@ -35,6 +35,9 @@ func runHandlerWithInsecureTLS(insecureTLS bool) http.Handler {
 func (s *httpService) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /run", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requireJSON(w, r) {
+			return
+		}
 		reason, admitted := s.admit()
 		if !admitted {
 			s.logEvent("admission_rejected", reason)
@@ -98,6 +101,7 @@ func (s *httpService) handler() http.Handler {
 		out := &resultWriter{w: w, contentType: "application/x-ndjson"}
 		var diagnostics bytes.Buffer
 		var policyErr *policyViolationError
+		pathRefused := false
 		var targetStream func(context.Context) (scribe.Target, bool, error)
 		if s.targetStreamFactory != nil {
 			targetStream = s.targetStreamFactory()
@@ -108,6 +112,8 @@ func (s *httpService) handler() http.Handler {
 			hasFacts:       request.Facts != nil,
 			targetStream:   targetStream,
 			policy:         &s.policy,
+			files:          s.policy.Access.files,
+			onPathRefused:  func() { pathRefused = true },
 			insecureTLS:    s.policy.InsecureTLS,
 			runtimeFactory: s.runtimeFactory,
 			wrapRuntime:    s.wrapRuntime,
@@ -127,6 +133,15 @@ func (s *httpService) handler() http.Handler {
 			}
 			return
 		}
+		if pathRefused {
+			s.countAccessRejection(serviceReasonPathNotAllowed)
+			if out.started {
+				w.Header().Set(serviceReasonHeader, serviceReasonPathNotAllowed)
+			} else {
+				writeServiceError(w, http.StatusForbidden, serviceReasonPathNotAllowed, errPathNotAllowed.Error())
+			}
+			return
+		}
 
 		if s.handleContextEnd(w, r, reqCtx, out.started) {
 			return
@@ -140,7 +155,7 @@ func (s *httpService) handler() http.Handler {
 			}
 		}
 	})
-	return mux
+	return s.protect(mux)
 }
 
 func (s *httpService) handleContextEnd(w http.ResponseWriter, r *http.Request, reqCtx context.Context, started bool) bool {
@@ -248,6 +263,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	shutdownTimeout := flags.Duration("shutdown-timeout", defaults.ShutdownTimeout, "bounded wait on shutdown for cooperative workers and response writer cleanup")
 	maxCPU := flags.Uint64("max-cpu", defaults.MaxCPU, "maximum per-script Lua CPU accounting budget permitted in POST /run")
 	maxMemory := flags.Uint64("max-memory", defaults.MaxMemory, "maximum per-script Lua memory accounting budget in bytes permitted in POST /run")
+	access := registerAccessFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -271,11 +287,20 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "scribe serve: %v\n", err)
 		return 1
 	}
-	listener, err := net.Listen("tcp", *listen)
+	accessPolicy, addr, err := access.open(*listen)
+	if err != nil {
+		fmt.Fprintf(stderr, "scribe serve: %v\n", err)
+		return 1
+	}
+	defer accessPolicy.close()
+	policy.Access = accessPolicy
+	// Bind the address that was checked; resolving the name again could differ.
+	listener, err := net.ListenTCP("tcp", addr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	access.warnUnauthenticated(addr, stderr)
 	return serveListener(ctx, listener, policy, stderr, nil)
 }
 
@@ -297,7 +322,9 @@ func serveListener(ctx context.Context, listener net.Listener, policy servicePol
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
-		BaseContext:       func(net.Listener) context.Context { return svc.runCtx },
+		// net/http otherwise answers "OPTIONS *" itself, ahead of the access checks.
+		DisableGeneralOptionsHandler: true,
+		BaseContext:                  func(net.Listener) context.Context { return svc.runCtx },
 	}
 	done := make(chan struct{})
 	stopped := make(chan struct{})

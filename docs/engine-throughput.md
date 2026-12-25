@@ -122,7 +122,7 @@ contract (`status: "cancelled"` or `"error"`, `verdict: "unknown"`).
 
 Service lifecycle events log correlated JSON counters (`admissions`,
 `rejections`, `policy_rejections`, `busy_rejections`, `shutdown_rejections`,
-`deadlines`, `client_cancels`, `shutdown_cancels`, `shutdowns`,
+`deadlines`, `client_cancels`, `access_rejections`, `shutdown_cancels`, `shutdowns`,
 `active_requests`, `active_invocations`) to stderr without script source,
 submitted request arguments/facts, or target identifiers.
 

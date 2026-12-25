@@ -52,6 +52,7 @@ type servicePolicy struct {
 	MaxCPU          uint64
 	MaxMemory       uint64
 	InsecureTLS     bool
+	Access          accessPolicy
 }
 
 func defaultServicePolicy() servicePolicy {
@@ -134,6 +135,7 @@ func (p servicePolicy) apply(budget *runBudget, explicit map[string]bool) error 
 type serviceCounterSnapshot struct {
 	Admissions        uint64 `json:"admissions"`
 	Rejections        uint64 `json:"rejections"`
+	AccessRejections  uint64 `json:"access_rejections"`
 	PolicyRejections  uint64 `json:"policy_rejections"`
 	BusyRejections    uint64 `json:"busy_rejections"`
 	ShutdownRejects   uint64 `json:"shutdown_rejections"`
@@ -148,6 +150,7 @@ type serviceCounterSnapshot struct {
 type serviceCounters struct {
 	Admissions        atomic.Uint64
 	Rejections        atomic.Uint64
+	AccessRejections  atomic.Uint64
 	PolicyRejections  atomic.Uint64
 	BusyRejections    atomic.Uint64
 	ShutdownRejects   atomic.Uint64
@@ -163,6 +166,7 @@ func (c *serviceCounters) snapshot() serviceCounterSnapshot {
 	return serviceCounterSnapshot{
 		Admissions:        c.Admissions.Load(),
 		Rejections:        c.Rejections.Load(),
+		AccessRejections:  c.AccessRejections.Load(),
 		PolicyRejections:  c.PolicyRejections.Load(),
 		BusyRejections:    c.BusyRejections.Load(),
 		ShutdownRejects:   c.ShutdownRejects.Load(),
@@ -210,11 +214,11 @@ func (r *budgetedRuntime) Execute(ctx context.Context, task scribe.Task) (scribe
 }
 
 type httpService struct {
-	policy          servicePolicy
-	requestSlots    chan struct{}
-	invocationSlots chan struct{}
-	runCtx          context.Context
-	cancelRuns      context.CancelCauseFunc
+	policy              servicePolicy
+	requestSlots        chan struct{}
+	invocationSlots     chan struct{}
+	runCtx              context.Context
+	cancelRuns          context.CancelCauseFunc
 	runtimeFactory      runtimeFactory
 	targetStreamFactory func() func(context.Context) (scribe.Target, bool, error)
 	counters            serviceCounters

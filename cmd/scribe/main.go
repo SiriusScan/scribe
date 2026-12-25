@@ -95,6 +95,8 @@ type runOptions struct {
 	input          io.Reader
 	targetStream   func(context.Context) (scribe.Target, bool, error)
 	policy         *servicePolicy
+	files          *scriptDir
+	onPathRefused  func()
 	insecureTLS    bool
 	runtimeFactory runtimeFactory
 	wrapRuntime    func(scribe.Runtime) scribe.Runtime
@@ -170,6 +172,9 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		return 2
 	}
 	fail := func(err error) int {
+		if errors.Is(err, errPathNotAllowed) && opts.onPathRefused != nil {
+			opts.onPathRefused()
+		}
 		fmt.Fprintf(stderr, "scribe: %v\n", err)
 		return 1
 	}
@@ -276,6 +281,13 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
+	requestPaths := append([]string{*factsPath, *factsJSONL}, paths...)
+	if *pingppPath != "-" {
+		requestPaths = append(requestPaths, *pingppPath)
+	}
+	if err := opts.files.check(requestPaths...); err != nil {
+		return fail(err)
+	}
 	if opts.onAdmitted != nil {
 		opts.onAdmitted()
 	}
@@ -285,7 +297,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 			if err := ctx.Err(); err != nil {
 				return fail(err)
 			}
-			source, err := readSource(path)
+			source, err := readSource(opts.files, path)
 			if err != nil {
 				return fail(err)
 			}
@@ -317,7 +329,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 			if err := ctx.Err(); err != nil {
 				return fail(err)
 			}
-			source, err := readSource(path)
+			source, err := readSource(opts.files, path)
 			if err == nil {
 				err = lua54.Check(scribe.Script{ID: filepath.Base(path), Dialect: scribe.Dialect(*dialect), Source: source})
 				if err == nil && *strict {
@@ -386,7 +398,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
-		file, err := openRegularFile(*pingppPath, "--pingpp-jsonl")
+		file, err := openRegularFile(opts.files, *pingppPath, "--pingpp-jsonl")
 		if err != nil {
 			return fail(err)
 		}
@@ -398,7 +410,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
-		file, err := openRegularFile(*factsJSONL, "--facts-jsonl")
+		file, err := openRegularFile(opts.files, *factsJSONL, "--facts-jsonl")
 		if err != nil {
 			return fail(err)
 		}
@@ -441,7 +453,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
-		data, err := readSource(*factsPath)
+		data, err := readSource(opts.files, *factsPath)
 		if err != nil {
 			return fail(err)
 		}
@@ -477,7 +489,7 @@ func runWithOptions(ctx context.Context, argv []string, opts runOptions, stdout,
 		if err := ctx.Err(); err != nil {
 			return fail(err)
 		}
-		source, err := readSource(path)
+		source, err := readSource(opts.files, path)
 		if err != nil {
 			return fail(err)
 		}
@@ -669,15 +681,15 @@ func classifyReceipt(ctx context.Context, runErr, producerErr error, deliveredRe
 	return scribe.ReceiptFailed, scribe.ReceiptReasonExecutionError
 }
 
-func openRegularFile(path, flagName string) (*os.File, error) {
-	info, err := os.Stat(path)
+func openRegularFile(files *scriptDir, path, flagName string) (*os.File, error) {
+	info, err := files.stat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s requires a regular file", flagName)
 	}
-	file, err := os.Open(path)
+	file, err := files.open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -693,15 +705,15 @@ func openRegularFile(path, flagName string) (*os.File, error) {
 	return file, nil
 }
 
-func readSource(path string) ([]byte, error) {
-	info, err := os.Stat(path)
+func readSource(files *scriptDir, path string) ([]byte, error) {
+	info, err := files.stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("read script %q: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("read script %q: requires a regular file", path)
 	}
-	file, err := os.Open(path)
+	file, err := files.open(path)
 	if err != nil {
 		return nil, fmt.Errorf("read script %q: %w", path, err)
 	}

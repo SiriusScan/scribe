@@ -242,6 +242,27 @@ check_static_group() {
 	[ -r /etc/group ] && awk -F: -v g="$_group" '$1 == g { found = 1 } END { exit !found }' /etc/group
 }
 
+# check_secret_files checks that each newline-separated token or credential file
+# exists and, when private=1, that other users cannot access it. It looks at
+# metadata only and never reads or copies contents.
+check_secret_files() {
+	_s_root=$1
+	_s_private=$3
+	while IFS= read -r _s_path; do
+		[ -n "$_s_path" ] || continue
+		if [ ! -e "${_s_root}${_s_path}" ]; then
+			_cleanup_verify
+			fail "validate" "token or credential file does not exist or is not visible to this user: ${_s_root}${_s_path}"
+		fi
+		if [ "$_s_private" = "1" ] && [ -f "${_s_root}${_s_path}" ] && [ -n "$(find -L "${_s_root}${_s_path}" -prune \( -perm -001 -o -perm -002 -o -perm -004 \))" ]; then
+			_cleanup_verify
+			fail "validate" "token file is accessible to other users (use mode 0600): ${_s_root}${_s_path}"
+		fi
+	done <<EOF
+$2
+EOF
+}
+
 check_staged_dropin_dir() {
 	_dir=$1
 	[ -d "$_dir" ] || return 0
@@ -398,6 +419,18 @@ validate_deployment() {
 			lv = tolower(v)
 			return (lv == "true" || lv == "yes" || lv == "1")
 		}
+		# Only literal loopback spellings count; names that merely resolve to
+		# loopback, an empty host, and wildcard addresses are treated as remote.
+		function is_loopback(addr,   host) {
+			host = tolower(addr)
+			if (substr(host, 1, 1) == "[") {
+				host = substr(host, 2)
+				sub(/\].*$/, "", host)
+				return host == "::1"
+			}
+			sub(/:[^:]*$/, "", host)
+			return host == "localhost" || host ~ /^127\.[0-9]+\.[0-9]+\.[0-9]+$/
+		}
 		function err(msg) {
 			print msg
 			failed = 1
@@ -431,6 +464,10 @@ validate_deployment() {
 			key = trim(substr(t, 1, eq - 1))
 			val = trim(substr(t, eq + 1))
 			if (section == "Service") {
+				# This parser reads one line at a time; a continued line could hide flags.
+				if (t ~ /\\$/) {
+					err("line continuation is not supported in [Service]; write " key "= on one line (" FILENAME " line " FNR ")")
+				}
 				if (key == "Type") {
 					svc_type = val
 				} else if (key == "DynamicUser") {
@@ -451,6 +488,18 @@ validate_deployment() {
 					protect_system = val
 				} else if (key == "UMask") {
 					svc_umask = val
+				} else if (key == "LoadCredential") {
+					if (val == "") {
+						cred_count = 0
+					} else {
+						creds[++cred_count] = val
+					}
+				} else if (key == "SetCredential" || key == "SetCredentialEncrypted") {
+					if (val == "") {
+						delete inline_creds
+					} else {
+						inline_creds[substr(val, 1, index(val ":", ":") - 1)] = 1
+					}
 				} else if (key == "ExecStart") {
 					if (val == "") {
 						exec_count = 0
@@ -478,24 +527,46 @@ validate_deployment() {
 				err("ExecStart must invoke " expected_bin " serve, got: " exec_start)
 			}
 			listen_addr = "127.0.0.1:8080"
+			token_file = ""
+			script_dir = ""
+			allow_remote = 0
 			for (i = 3; i <= n; i++) {
-				if (parts[i] == "--listen" || parts[i] == "-listen") {
-					if (i == n || parts[i + 1] == "") {
-						err("ExecStart --listen requires an address")
-					}
-					listen_addr = parts[i + 1]
-					i++
-				} else if (index(parts[i], "--listen=") == 1) {
-					listen_addr = substr(parts[i], 10)
-					if (listen_addr == "") {
-						err("ExecStart --listen requires an address")
-					}
-				} else if (index(parts[i], "-listen=") == 1) {
-					listen_addr = substr(parts[i], 9)
-					if (listen_addr == "") {
-						err("ExecStart --listen requires an address")
-					}
+				arg = parts[i]
+				gsub(/["\047]/, "", arg)
+				if (substr(arg, 1, 1) == "$") {
+					err("ExecStart argument " arg " cannot be checked; write the scribe options out in ExecStart")
 				}
+				if (arg !~ /^--?[a-z]/) {
+					continue
+				}
+				sub(/^--?/, "", arg)
+				eq = index(arg, "=")
+				name = (eq > 0) ? substr(arg, 1, eq - 1) : arg
+				val = (eq > 0) ? substr(arg, eq + 1) : ""
+				if (name == "allow-unauthenticated-remote") {
+					allow_remote = (eq == 0 || val ~ /^(1|t|T|true|TRUE|True)$/)
+					continue
+				}
+				if (name != "listen" && name != "token-file" && name != "script-dir") {
+					continue
+				}
+				if (eq == 0 && i < n) {
+					val = parts[++i]
+					gsub(/["\047]/, "", val)
+				}
+				if (val == "") {
+					err("ExecStart --" name " requires " (name == "listen" ? "an address" : "a path"))
+				}
+				if (name == "listen") {
+					listen_addr = val
+				} else if (name == "token-file") {
+					token_file = val
+				} else {
+					script_dir = val
+				}
+			}
+			if (!is_loopback(listen_addr) && token_file == "" && !allow_remote) {
+				err("ExecStart --listen " listen_addr " is not a loopback address and has no caller authentication, so anyone who can reach it could run scripts; add --token-file PATH (recommended) or accept the risk with --allow-unauthenticated-remote")
 			}
 			dyn = is_true(dynamic_user)
 			if (svc_user == "root" || svc_user == "0") {
@@ -521,6 +592,39 @@ validate_deployment() {
 				err("UMask must restrict group/other access (for example 0077), got: " svc_umask)
 			}
 			printf "user=%s\ngroup=%s\ndynamic_user=%d\nstate_dir=%s\nworking_dir=%s\nlisten_addr=%s\n", svc_user, svc_group, dyn, state_dir, working_dir, listen_addr
+			# Paths only: secret contents are never read by this script. Only the
+			# credential that --token-file names must be private; others may be public.
+			if (substr(token_file, 1, 1) == "/") {
+				printf "token_path=%s\n", token_file
+			}
+			token_cred = ""
+			if (index(token_file, "${CREDENTIALS_DIRECTORY}/") == 1 || index(token_file, "%d/") == 1) {
+				token_cred = substr(token_file, index(token_file, "/") + 1)
+			}
+			if (token_cred in inline_creds) {
+				err("the token must not be written in the unit with SetCredential; use LoadCredential=" token_cred ":PATH with a private file")
+			}
+			# A token path that names no known source could be any of the credentials.
+			token_known = (token_file == "" || substr(token_file, 1, 1) == "/")
+			for (i = 1; i <= cred_count; i++) {
+				if (token_cred != "" && index(creds[i], token_cred ":") == 1) {
+					token_known = 1
+				}
+			}
+			for (i = 1; i <= cred_count; i++) {
+				sep = index(creds[i], ":")
+				path = substr(creds[i], sep + 1)
+				is_token = (!token_known || (token_cred != "" && substr(creds[i], 1, sep - 1) == token_cred))
+				if (is_token && (sep == 0 || substr(path, 1, 1) != "/" || path ~ /%/)) {
+					err("LoadCredential=" creds[i] " may hold the token; give it an absolute path without % specifiers")
+				}
+				if (substr(path, 1, 1) == "/") {
+					printf "%s=%s\n", (is_token ? "token_path" : "credential_path"), path
+				}
+			}
+			if (substr(script_dir, 1, 1) == "/") {
+				printf "script_dir=%s\n", script_dir
+			}
 		}
 	' "$@" 2>&1); then
 		_cleanup_verify
@@ -532,6 +636,9 @@ validate_deployment() {
 	_u_dyn=0
 	_u_state=""
 	_u_workdir=""
+	_u_script_dir=""
+	_u_token_paths=""
+	_u_credential_paths=""
 	while IFS='=' read -r _k _v; do
 		case "$_k" in
 			user) _u_user=$_v ;;
@@ -540,6 +647,11 @@ validate_deployment() {
 			state_dir) _u_state=$_v ;;
 			working_dir) _u_workdir=$_v ;;
 			listen_addr) VALIDATED_LISTEN_ADDR=$_v ;;
+			script_dir) _u_script_dir=$_v ;;
+			token_path) _u_token_paths="${_u_token_paths}${_v}
+" ;;
+			credential_path) _u_credential_paths="${_u_credential_paths}${_v}
+" ;;
 		esac
 	done <<EOF
 $_parsed_unit
@@ -570,6 +682,12 @@ EOF
 				fail "validate" "WorkingDirectory does not exist: ${_v_root}${_u_workdir} (version=$VALIDATED_VERSION commit=$VALIDATED_COMMIT)"
 			fi
 		fi
+		if [ -n "$_u_script_dir" ] && [ ! -d "${_v_root}${_u_script_dir}" ]; then
+			_cleanup_verify
+			fail "validate" "--script-dir does not exist: ${_v_root}${_u_script_dir} (version=$VALIDATED_VERSION commit=$VALIDATED_COMMIT)"
+		fi
+		check_secret_files "$_v_root" "$_u_token_paths" 1
+		check_secret_files "$_v_root" "$_u_credential_paths" 0
 	fi
 
 	if ! run_systemd_analyze "$_verify_root" "${_v_unit_dir}/${_v_service}"; then
@@ -1021,6 +1139,9 @@ cmd_activate() {
 	DID_START=0
 
 	_abort_and_rollback() {
+		# From here on neither a signal nor a closed terminal may stop the restore or
+		# start a second one. Commands started below inherit the ignored signals.
+		trap '' INT HUP TERM PIPE
 		_failed_step=$1
 		_reason=$2
 		if restore_snapshot "$_norm_root" "$_prefix" "$_unit_dir" "$_service" "$_rollback_dir" "$DID_ENABLE" "$DID_START"; then
@@ -1037,6 +1158,11 @@ cmd_activate() {
 		fi
 		exit 1
 	}
+
+	# The shell runs this only after the current foreground command ends. _tmp is the
+	# partial copy of an interrupted atomic_copy.
+	trap 'rm -f "${_tmp:-}"; _abort_and_rollback "signal" "interrupted"' INT HUP TERM
+	trap '' PIPE
 
 	# Atomically swap staged files into place.
 	if ! atomic_copy "$_cand_bin" "$_live_bin" 0755; then
@@ -1060,10 +1186,12 @@ cmd_activate() {
 	fi
 
 	# Enable with --no-reload first, then strictly ONE daemon-reload and ONE restart.
+	# DID_ENABLE is set first, so an interrupted enable is undone as well.
+	DID_ENABLE=1
 	if ! "$SYSTEMCTL" enable --no-reload "$_service"; then
+		DID_ENABLE=0
 		_abort_and_rollback "enable" "systemctl enable --no-reload $_service failed"
 	fi
-	DID_ENABLE=1
 	if ! "$SYSTEMCTL" daemon-reload; then
 		_abort_and_rollback "daemon-reload" "systemctl daemon-reload failed"
 	fi
@@ -1087,6 +1215,7 @@ cmd_activate() {
 		fi
 	fi
 
+	trap - INT HUP TERM PIPE
 	printf 'activated scribe %s (%s) (service=%s prefix=%s)\n' "$_cand_ver" "$_cand_com" "$_service" "$_prefix"
 }
 

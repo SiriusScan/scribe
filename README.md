@@ -151,9 +151,14 @@ scanning hosts with self-signed or private-CA certificates. For HTTP mode, use
 `scribe serve --insecure-tls` at startup to apply the setting to every run.
 POST `/run` rejects `--insecure-tls` in request arguments.
 
-This is a trusted-caller service: it has no authentication and permits caller-selected
-local script paths and network targets. Keep it on loopback or behind an authenticated
-proxy. Request bodies are limited to 128 KiB, with four concurrent requests (excess
+This is a trusted-caller service: callers choose scripts, server-local script paths and
+network targets. On loopback it needs no token. Any other listen address needs
+`--token-file` (a bearer token on every request) or the explicit
+`--allow-unauthenticated-remote`; without either, startup fails. `--allowed-host` adds
+accepted `Host` names and `--script-dir` confines request-supplied file paths. Requests
+need `Content-Type: application/json`. HTTP does not encrypt the token: see
+[service access control](docs/service-security.md) for the checks, reason codes, token
+handling and TLS or SSH options. Request bodies are limited to 128 KiB, with four concurrent requests (excess
 requests return 503), and finite HTTP read/write timeouts. Client disconnects and
 server termination cancel execution through the existing context path. There is no
 queue or persistence. CLI help/version commands are not HTTP execution requests.
@@ -205,9 +210,14 @@ sudo make activate-service STAGE_DIR=/tmp/scribe-stage PREFIX=/usr/local
 ## Systemd HTTP deployment
 
 Default service URL: `http://127.0.0.1:8080/run` (POST). The shipped systemd unit
-binds loopback by default. Because this endpoint has no built-in authentication,
-keep it on loopback or restrict access with an authenticated reverse proxy and
-host firewall rules when binding another address.
+binds loopback by default and needs no token. For a LAN address, start from
+[deploy/override-lan.conf.example](deploy/override-lan.conf.example), which adds a
+bearer token through systemd `LoadCredential`. Staging, validation and activation
+refuse a non-loopback `--listen` without `--token-file` or
+`--allow-unauthenticated-remote` before any live file changes.
+
+To move a hand-installed LAN service to this unit without cutting off callers, follow
+[Upgrade an existing LAN install](docs/service-security.md#upgrade-an-existing-lan-install).
 
 Site-specific settings (for example, `User=scribe`, `Group=scribe`,
 `WorkingDirectory=/var/lib/scribe`, and `--listen 127.0.0.1:18081`)
@@ -222,10 +232,10 @@ pass the drop-in explicitly to retain the intended listener and service identity
 make build
 make stage DESTDIR=/tmp/scribe-stage DROPIN=deploy/override.conf.example
 sudo make activate-service STAGE_DIR=/tmp/scribe-stage \
-  HEALTH_CHECK_CMD='sudo -u scribe python3 scripts/smoke-http.py'
+  HEALTH_CHECK_CMD='env SCRIBE_URL=http://127.0.0.1:18081/run python3 scripts/smoke-http.py'
 ```
-Running `smoke-http.py` as the service user ensures the temporary Lua fixture
-directory it creates is readable by the service process. Subsequent upgrades omit
+`smoke-http.py` sends its probe inline, so the service needs no access to the checkout.
+With `--token-file`, also set `SCRIBE_TOKEN_FILE` to the token file. Subsequent upgrades omit
 `DROPIN`; `activate-service` (and `install-service`) preserve the existing
 `/etc/systemd/system/scribe.service.d/override.conf` untouched while validating
 the effective unit + drop-in contract (binary prefix, non-root identity,
@@ -252,7 +262,8 @@ and must never become a clean bill of health or a positive detection.
 Run `make smoke-http` in a separate shell while the service is running. It starts
 local ephemeral HTTP/TCP fixtures, POSTs real Sirius scripts to the installed
 service, asserts all three verdicts and the exact `tcp.exchange` banner, then
-cleans up. Override `SCRIBE_URL` if needed. This verifies the HTTP execution
+cleans up. Override `SCRIBE_URL` if needed. Set `SCRIBE_TOKEN_FILE` for a service with a
+token; the smoke test then also requires 401 without it. This verifies the HTTP execution
 boundary, not external workflow or Sirius scanner/agent integration.
 
 The external acceptance module retains its local `replace` so `make check`

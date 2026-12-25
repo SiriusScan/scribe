@@ -1041,6 +1041,7 @@ func TestInstallServiceComposedSingleActivation(t *testing.T) {
 		"ROOT="+hostRoot,
 		"BINARY="+builtBin,
 		"VERSION=v9.8.7-test",
+		"COMMIT=cccc333", // the test may run from a source archive without .git
 	)
 	if err != nil {
 		t.Fatalf("make install-service failed: %v\n%s", err, out)
@@ -1059,7 +1060,7 @@ func TestInstallServiceComposedSingleActivation(t *testing.T) {
 		t.Fatalf("install-service must reload and restart strictly once:\ngot:\n%s\nwant:\n%s", strings.Join(gotCalls, "\n"), strings.Join(wantCalls, "\n"))
 	}
 	installed := filepath.Join(hostRoot, "opt", "scribe-svc", "bin", "scribe")
-	if got := readVersion(t, installed); !strings.HasPrefix(got, "scribe v9.8.7-test (") {
+	if got := readVersion(t, installed); got != "scribe v9.8.7-test (cccc333)" {
 		t.Fatalf("installed version = %q", got)
 	}
 }
