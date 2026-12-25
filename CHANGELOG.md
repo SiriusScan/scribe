@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `scribe serve` refuses a non-loopback `--listen` address unless
+  `--token-file` or `--allow-unauthenticated-remote` is set. `make stage`,
+  `validate-service` and `activate-service` refuse such a unit before changing any
+  live file.
+- **Breaking:** `POST /run` requires `Content-Type: application/json` (415), a `Host`
+  that names the service (421; add names with `--allowed-host`), and no cross-origin
+  browser headers (403).
+- Add bearer-token authentication (`--token-file`) and `--script-dir`, which confines
+  request-supplied paths to one directory. Inline scripts are still accepted.
+- Add `deploy/override-lan.conf.example`, and check before activation that the
+  token file is present and private and that `--script-dir` exists.
+- Interrupting `activate-service` (Ctrl-C, a lost session or `TERM`) after live files
+  start to change now restores the previous deployment.
+- `scripts/smoke-http.py` sends its probe inline, supports `SCRIBE_TOKEN_FILE`, checks
+  that callers without the token are refused, and waits for the listener.
+- Add `docs/service-security.md` with token handling, limits and a runbook for
+  upgrading an existing LAN install.
+
 ## Unreleased — v1.2.0
 
 - Allow Go embedders to configure HTTP TLS trust and add `--insecure-tls` for CLI runs and server startup.

@@ -1,0 +1,22 @@
+# Machine-local systemd drop-in example for a listener on a LAN address.
+# Copy it, adjust every value, and pass the copy once with DROPIN=...; later
+# upgrades preserve /etc/systemd/system/scribe.service.d/override.conf.
+#
+# The bearer token lives in a root-owned 0600 file and never in this file:
+# systemd hands the service a private copy. Works with systemd 247 and later.
+# HTTP is clear text: see docs/service-security.md before using this on a network
+# you do not trust.
+[Service]
+LoadCredential=token:/etc/scribe/token
+ExecStart=
+ExecStart=/usr/local/bin/scribe serve --listen 192.0.2.10:18081 --token-file ${CREDENTIALS_DIRECTORY}/token --script-dir /srv/scribe/scripts --allowed-host scribe.example.internal
+
+# The base unit's DynamicUser=yes works when any account can read --script-dir.
+# To run as an existing account instead, uncomment and adjust:
+#DynamicUser=no
+#User=scribe
+#Group=scribe
+#StateDirectory=
+#WorkingDirectory=/srv/scribe
+# Needed only when WorkingDirectory or --script-dir is below /home or /root:
+#ProtectHome=read-only

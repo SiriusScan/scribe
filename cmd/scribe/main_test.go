@@ -175,7 +175,7 @@ end}`)
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest("POST", "/run", bytes.NewReader(body)))
+		handler.ServeHTTP(rec, newLocalRequest("POST", "/run", bytes.NewReader(body)))
 		return rec
 	}
 	for _, tc := range []struct {

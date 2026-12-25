@@ -41,16 +41,23 @@ filesystem restrictions); site-specific overrides (such as a static `User=scribe
 `/etc/systemd/system/scribe.service.d/override.conf` (example in
 `deploy/override.conf.example`). Pass `DROPIN=deploy/override.conf.example` on
 initial setup or first-time migration from a static unit; subsequent upgrades
-omit `DROPIN` and preserve the existing drop-in. When passing `HEALTH_CHECK_CMD`
-under `sudo`, run `smoke-http.py` as the service user (for example
-`HEALTH_CHECK_CMD='sudo -u scribe python3 scripts/smoke-http.py'`) so the service
-can read the temporary fixture directory. Build (`make build`), stage
+omit `DROPIN` and preserve the existing drop-in. `smoke-http.py` sends its probe
+inline; set `SCRIBE_URL` and, for a service with a token, `SCRIBE_TOKEN_FILE` in
+`HEALTH_CHECK_CMD`. Build (`make build`), stage
 (`make stage DESTDIR=...`, never calls `systemctl`), and activate
 (`sudo make activate-service STAGE_DIR=...`) are separated, or composed with
 `sudo env PATH="$PATH" make install-service` (single reload/restart, automatic
 rollback on failure; manual `sudo make rollback-service`). `make install` is
 CLI-only and never restarts an active service. Check listening ports before
 changing the bind address, and keep access restricted to trusted callers.
+A non-loopback `--listen` needs `--token-file` or the explicit
+`--allow-unauthenticated-remote`; `serve` and `deploy-service.sh` both refuse it
+otherwise. Host (421), cross-origin (403), token (401) and JSON content-type (415)
+checks run in that order before admission; `--script-dir` confines request paths
+through `os.Root` (403) but not inline scripts. Never log, print or snapshot the
+token or request header values. The shipped unit stays loopback-only and
+token-free; the LAN example is `deploy/override-lan.conf.example`. Keep
+`docs/service-security.md`, including its upgrade runbook, in step with the code.
 Requests are `{"args":["--dialect","sirius", ...]}` using CLI flags and
 server-local script paths. Responses are JSONL execution records, including
 status and verdict. Require a complete stream and completed execution; only
